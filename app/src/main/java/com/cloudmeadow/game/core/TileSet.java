@@ -5,6 +5,7 @@ import java.util.Arrays;
 
 /** Ordered editor for one complete set. A duplicate drag swaps two slots. */
 public final class TileSet {
+    public interface Available { boolean has(int id); }
     private final ArrayDeque<int[]> history = new ArrayDeque<>();
     private int[] slots;
 
@@ -56,5 +57,32 @@ public final class TileSet {
     public boolean canUndo() { return !history.isEmpty(); }
     public void undo() {
         if (canUndo()) slots = history.removeLast();
+    }
+
+    /** Replace only missing slots, in place, using the first unused built-in faces.
+     * Undoing an earlier drag must never bring a deleted tile back. */
+    public void repair(Available available) {
+        repair(slots, available);
+        int[] next = slots;
+        java.util.Iterator<int[]> it = history.descendingIterator();
+        while (it.hasNext()) {
+            int[] previous = it.next();
+            repair(previous, available);
+            if (Arrays.equals(previous, next)) it.remove();
+            else next = previous;
+        }
+    }
+
+    static void repair(int[] set, Available available) {
+        int fallback = 0;
+        for (int i = 0; i < set.length; i++) if (!available.has(set[i])) {
+            while (contains(set, fallback)) fallback++;
+            set[i] = fallback++;
+        }
+    }
+
+    private static boolean contains(int[] set, int value) {
+        for (int id : set) if (id == value) return true;
+        return false;
     }
 }

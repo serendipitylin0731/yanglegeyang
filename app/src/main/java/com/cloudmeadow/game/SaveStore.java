@@ -19,7 +19,11 @@ final class SaveStore {
             String encoded = prefs.getString(key, null);
             if (encoded == null) continue;
             try {
-                Player restored = Player.decode(Base64.decode(encoded, Base64.NO_WRAP), art.skinCount(), art.tileCount());
+                Player restored = Player.decode(Base64.decode(encoded, Base64.NO_WRAP), art.skinCount(), art.tileLimit());
+                // A previous process may have stopped on the loss panel, or between
+                // committing a tile deletion in SQLite and persisting the updated set.
+                if (restored.active() != null && restored.active().full()) restored.leaveResult();
+                art.repair(restored);
                 // Keep the last readable snapshot when repairing a broken primary entry.
                 if ("previous".equals(key)) prefs.edit().putString("current", encoded).apply();
                 return restored;
@@ -27,20 +31,22 @@ final class SaveStore {
                 Log.w("Meadow", "Cannot restore " + key + " record", error);
             }
         }
-        return new Player(art.skinCount(), art.tileCount());
+        return new Player(art.skinCount(), art.tileLimit());
     }
 
-    void flush(Player p) {
-        save(p);
-        // Finish queued tap writes at the lifecycle boundary, never block each individual tap.
-        if (!prefs.edit().commit()) Log.w("Meadow", "Could not flush saved game");
-    }
+    void flush(Player p) { write(p, true); }
+    void save(Player p) { write(p, false); }
 
-    void save(Player p) {
+    private void write(Player p, boolean flush) {
         String old = prefs.getString("current", null);
         String data = Base64.encodeToString(p.encode(), Base64.NO_WRAP);
-        if (data.equals(old)) return;
-        // SharedPreferences persists the two snapshots together and drains pending writes on stop.
-        prefs.edit().putString("previous", old).putString("current", data).apply();
+        SharedPreferences.Editor edit = prefs.edit();
+        if (!data.equals(old)) edit.putString("previous", old).putString("current", data);
+        else if (!flush) return;
+        // Normal picks can queue writes. A result must reach disk before returning to
+        // the UI, even if the process is stopped immediately without an onPause.
+        if (flush) {
+            if (!edit.commit()) Log.w("Meadow", "Could not flush saved game");
+        } else edit.apply();
     }
 }

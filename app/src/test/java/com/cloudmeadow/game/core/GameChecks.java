@@ -275,12 +275,100 @@ public final class GameChecks {
         System.out.println("Saved selection order, independent music, unchanged current board and tool history.");
     }
 
+    private static void checkResults() throws IOException {
+        Player p = new Player(20, 128, RANDOM);
+        int previous = -1;
+        int[][] saved = new int[4][3];
+        for (int i = 0; i < saved.length; i++) {
+            check(p.start(), "start with unclaimed rewards");
+            List<Integer> route = new ArrayList<>();
+            Round b = p.active();
+            Deal.create(b.seed, p.pool(), previous, route);
+            previous = b.pattern;
+            for (int id : route) check(p.pick(id), "finish game with previous rewards");
+            check(!p.canContinue() && p.justWon() && p.unclaimed() == i + 1, "won is not resumable");
+            for (int j = 0; j < 3; j++) saved[i][j] = p.candidate(j);
+            p.leaveResult();
+            p = restore(p, 20);
+            check(!p.justWon() && !p.canContinue() && p.active() == null && p.pending(), "deferred prize");
+        }
+        check(p.start(), "new game");
+        while (!p.active().full()) check(p.pick(pickOpen(p.active(), true)), "fill hand with tools");
+        check(!p.canContinue() && p.active().usable(Round.UNDO), "loss can only be rescued in place");
+        check(p.active().use(Round.UNDO) && p.canContinue(), "rescued game resumes");
+        while (!p.active().full()) check(p.pick(pickOpen(p.active(), true)), "second loss");
+        check(!p.canContinue() && p.active().usable(Round.MOVE_OUT), "a full tray is not a save");
+        p.leaveResult();
+        p = restore(p, 20);
+        check(!p.canContinue() && p.active() == null && p.unclaimed() == 4, "lost board closed on exit");
+        check(p.start() && p.pick(pickOpen(p.active(), false)), "begin during rewards");
+        Round playing = p.active();
+        p.leaveResult();
+        check(p.active() == playing, "unfinished game lost");
+        for (int i = saved.length - 1; i >= 0; i--) {
+            p = restore(p, 20);
+            for (int j = 0; j < 3; j++) check(p.candidate(j) == saved[i][j], "candidate changed");
+            check(p.adopt(1) == saved[i][1] && p.unclaimed() == i && p.canContinue()
+                    && p.active().seed == playing.seed && p.active().slots.equals(playing.slots),
+                    "claim overwrote live game");
+        }
+        check(p.adopt(0) == -1 && p.wins() == saved.length, "unexpected extra reward");
+        System.out.println("Closed victories and defeats, rescued losses, deferred rewards and independent resume.");
+    }
+
+    private static void checkDeletions() throws IOException {
+        int[] custom = FIRST.clone();
+        custom[4] = 95;
+        custom[7] = 99;
+        custom[8] = 121;
+        Player p = new Player(4, 128, RANDOM);
+        p.select(custom);
+        check(p.start(), "custom round");
+        Round b = p.active();
+        check(p.pick(pickOpen(b, false)) && b.use(Round.MOVE_OUT)
+                && p.pick(pickOpen(b, false)), "custom move");
+        byte[] backup = p.encode();
+        int[] oldFaces = b.faces.clone();
+        TileSet draft = new TileSet(custom);
+        draft.replace(5, 99);
+        draft.replace(10, 90);
+        draft.replace(10, 121);
+        TileSet.Available visible = id -> id != 95 && id != 99 && id != 121;
+        draft.repair(visible);
+        do {
+            TileSet.validate(draft.tiles());
+            for (int id : draft.tiles()) check(visible.has(id), "deleted tile in draft history");
+            if (!draft.canUndo()) break;
+            draft.undo();
+        } while (true);
+        p.repairTiles(visible, id -> true);
+        check(Arrays.equals(p.pool(), FIRST) && Arrays.equals(oldFaces, b.faces), "changed in-progress faces");
+        check(Arrays.equals(draft.tiles(), p.pool()), "unrelated draft changes");
+        p = restore(p, 4);
+        check(Arrays.equals(p.active().faces, oldFaces), "hidden tile lost after restart");
+        check(p.start() && !p.active().uses(99) && p.active().uses(7), "removed tiles used in a new game");
+        // Simulate recovering a previous snapshot after the former image was released.
+        p = Player.decode(backup, 4, 128);
+        p.repairTiles(visible, visible);
+        Round repaired = p.active();
+        for (int i = 0; i < repaired.total(); i++) {
+            check(visible.has(repaired.face(i)), "unreadable tile after recovery");
+            for (int j = 0; j < i; j++)
+                check((oldFaces[i] == oldFaces[j]) == (repaired.face(i) == repaired.face(j)), "merged types");
+        }
+        check(repaired.parked.equals(b.parked) && repaired.slots.equals(b.slots) && repaired.use(Round.UNDO),
+                "saved tray or undo lost");
+        System.out.println("Deleted tiles, draft history, parked tiles and fallback snapshot recovery.");
+    }
+
     public static void main(String[] args) throws Exception {
         proveDeals(args.length == 0 ? 3000 : Integer.parseInt(args[0]));
         LegacyChecks.run();
         checkSetsAndSaves();
         checkTools();
         checkRewards();
+        checkResults();
+        checkDeletions();
         System.out.println("OK");
     }
 }

@@ -10,6 +10,7 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.MotionEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
 
 import com.cloudmeadow.game.core.Player;
 import com.cloudmeadow.game.core.Round;
@@ -64,6 +65,8 @@ public final class GameInstrumentation extends Instrumentation {
                 case "claim": claim(); break;
                 case "resume": resume(); break;
                 case "assets": assets(); break;
+                case "manage": manage(); break;
+                case "reopen": reopen(); break;
                 case "pasture": pasture(); break;
                 case "music": music(); break;
                 default: throw new AssertionError(phase);
@@ -91,6 +94,18 @@ public final class GameInstrumentation extends Instrumentation {
     }
 
     private void frame() { onUi(() -> game.draw(canvas)); }
+
+    private void freshHome() {
+        frame();
+        check(game.page == HOME && game.find("play").label.equals("开始游戏")
+                && game.find("restart") == null && !player.canContinue(), "expected start on home");
+    }
+
+    private void fillTray() {
+        Round b = player.active();
+        for (int j = 0; j < 50 && !b.full(); j++) tap("tile-" + open(b));
+        check(b.full() && !player.canContinue(), "loss must not be resumable from home");
+    }
 
     private void tap(String id) {
         onUi(() -> {
@@ -142,7 +157,8 @@ public final class GameInstrumentation extends Instrumentation {
 
     private void play() throws Exception {
         check(game.page == HOME && player.active() == null && player.wins() == 0, "Use a fresh debug app");
-        check(game.find("play").label.equals("新开一局") && game.find("restart") == null, "first home");
+        freshHome();
+        check(activity.getString(R.string.app_name).equals("猪了个猪"), "app title");
         snapshot("home");
         tap("help");
         snapshot("instructions");
@@ -150,6 +166,15 @@ public final class GameInstrumentation extends Instrumentation {
         tap("settings");
         snapshot("settings");
         check(game.find("mode-0") == null && player.music, "no difficulty selector");
+        tap("import");
+        snapshot("materials");
+        check(game.find("load-skins") == null && game.find("load-tiles") != null, "tile imports only");
+        tap("manage-tiles");
+        snapshot("manage-empty");
+        tap("close");
+        check(game.modal == MeadowView.Popup.IMPORT, "back to materials");
+        tap("close");
+        check(game.modal == MeadowView.Popup.SETTINGS, "back to settings");
         check(activity.sounds.track != null && activity.sounds.track.isLooping(), "local loop available");
         tap("music");
         check(!activity.sounds.track.isPlaying() && player.sound && !player.music, "separate music toggle");
@@ -163,6 +188,8 @@ public final class GameInstrumentation extends Instrumentation {
         snapshot("empty");
         tap("back");
         tap("menu-0");
+        frame();
+        check(game.find("import") == null, "skin gallery must not offer imports");
         check(game.gallery.hits.size() == 745 && game.art.skinName(19).equals("Bug羊"), "all sheep labels");
         tap("prev");
         snapshot("final-skin-page");
@@ -270,6 +297,12 @@ public final class GameInstrumentation extends Instrumentation {
         int a = player.candidate(0), b = player.candidate(1), c = player.candidate(2);
         int[] groups = game.art.appearances();
         check(groups[a] != groups[b] && groups[a] != groups[c] && groups[b] != groups[c], "different sheep");
+        tap("home");
+        freshHome();
+        check(player.pending() && game.find("rewards") != null, "deferred reward on home");
+        snapshot("pending-home");
+        tap("rewards");
+        check(player.candidate(0) == a && player.candidate(1) == b && player.candidate(2) == c, "same choices");
         tap("pick-skin-0");
         tap("pick-skin-2");
         tap("pick-skin-1");
@@ -285,9 +318,13 @@ public final class GameInstrumentation extends Instrumentation {
         tap("roster");
         check(game.gallery.hits.size() == 1, "roster");
         snapshot("roster");
+        check(game.find("import") == null, "roster must not offer imports");
         tap("back");
         tap("back");
-        tap("next");
+        tap("home");
+        freshHome();
+        check(game.find("rewards") == null, "no duplicate offer");
+        tap("play");
         Round active = player.active();
         check(active.total() == 270, "next challenge");
         for (int t = 1; t <= 4; t *= 2) check(active.available(t), "fresh tools");
@@ -335,12 +372,23 @@ public final class GameInstrumentation extends Instrumentation {
         Round b = player.active();
         check(old.seed != b.seed && old.pattern != b.pattern && b.total() == 270, "new layout");
         snapshot("hard");
-        for (int j = 0; j < 20 && !b.full(); j++) tap("tile-" + open(b));
-        check(b.full(), "fill hand");
+        fillTray();
         snapshot("loss");
+        tap("home");
+        freshHome();
+        check(player.active() == null, "old loss still loaded");
+        snapshot("after-loss");
+        tap("play");
+        check(player.active().seed != b.seed, "start returned to a failed board");
+        fillTray();
+        onUi(() -> game.back());
+        freshHome();
+        tap("play");
+        b = player.active();
+        fillTray();
         tap("save-undo");
-        check(!b.full() && !b.available(Round.UNDO), "rescue undo");
-        for (int j = 0; j < 20 && !b.full(); j++) tap("tile-" + open(b));
+        check(player.canContinue() && !b.available(Round.UNDO), "rescue undo");
+        fillTray();
         tap("save-park");
         check(b.slots.size() == 4 && b.parked.size() == 3, "rescue park");
         snapshot("rescue");
@@ -348,9 +396,11 @@ public final class GameInstrumentation extends Instrumentation {
         tap("restart");
         tap("confirm");
         check(player.active().remaining() == 270 && player.wins() == 1, "unlimited restarts");
+        fillTray(); // Stop the process directly on the loss panel with tools still available.
     }
 
     private void assets() throws Exception {
+        freshHome();
         Art art = game.art;
         for (int i = 0; i < art.baseSkins(); i++) {
             int index = i;
@@ -364,41 +414,182 @@ public final class GameInstrumentation extends Instrumentation {
             int index = i;
             onUi(() -> check(art.tile(index).getWidth() == 120, "decode tile"));
         }
-        // Mixed ZIP, duplicate supplied art, a broken image and a macOS resource fork.
+        // A renamed archive must not be unpacked, even if it contains valid images.
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
-            String[] names = {"skin/已有.png","block/theme0/block_1.png","__MACOSX/._x.png","skin/坏图.png",
-                    "skins/新伙伴.png","tiles/新砖块.png","tiles/重复.png"};
-            String[] data = {"art/skins/0.png", "art/tiles/0.png", null, null, "art/block_bg.png",
-                    "art/blackMask.png","art/blackMask.png"};
-            for (int i = 0; i < names.length; i++) {
-                zip.putNextEntry(new ZipEntry(names[i]));
-                if (data[i] != null) try (InputStream source = activity.getAssets().open(data[i])) {
-                    byte[] buffer = new byte[4096];
-                    int n;
-                    while ((n = source.read(buffer)) != -1) zip.write(buffer, 0, n);
-                } else zip.write(new byte[]{1,2,3});
-                zip.closeEntry();
-            }
+        try (ZipOutputStream zip = new ZipOutputStream(bytes);
+             InputStream src = activity.getAssets().open("art/block_bg.png")) {
+            zip.putNextEntry(new ZipEntry("tiles/trick.png"));
+            byte[] buffer = new byte[4096];
+            int n;
+            while ((n = src.read(buffer)) != -1) zip.write(buffer, 0, n);
+            zip.closeEntry();
         }
-        ImageImport imp = new ImageImport(art, true, activity.getContentResolver(), value -> {});
-        imp.read(new ByteArrayInputStream(bytes.toByteArray()), "测试.zip");
-        check(imp.summary().equals("新增 2 · 重复 3 · 失败 1"), imp.summary());
+        ImageImport imp = new ImageImport(art, activity.getContentResolver(), value -> {});
+        imp.read(new ByteArrayInputStream(bytes.toByteArray()), "伪装的图片.png");
+        imp.read(new ByteArrayInputStream(new byte[]{1,2,3}), "坏图.png");
+        for (String path : new String[]{"art/skins/0.png", "art/tiles/0.png", "art/blackMask.png", "art/blackMask.png"}) {
+            try (InputStream in = activity.getAssets().open(path)) { imp.read(in, "新砖块.png"); }
+        }
+        check(imp.summary().equals("新增 1 · 重复 3 · 失败 2"), imp.summary());
         onUi(() -> {
+            Intent pick = activity.tilePicker();
+            check("image/*".equals(pick.getType()) && pick.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
+                    && !pick.hasExtra(Intent.EXTRA_MIME_TYPES), "image-only multi-select");
+            activity.onActivityResult(110, Activity.RESULT_OK,
+                    new Intent().setData(android.net.Uri.parse("content://example.invalid/skin")));
+            check(!activity.importing, "old skin request accepted");
             art.refresh(player);
-            check(art.skinCount() == 746 && art.tileCount() == 737, "extended library");
-            check(player.owned(745) == 0, "new skin should not be owned");
-            check(art.skinName(745).equals("新伙伴") && art.tileName(736).equals("新砖块"), "UTF-8 names");
+            check(art.skinCount() == 745 && art.tileCount() == 737, "tile-only import");
+            check(art.tileName(736).equals("新砖块"), "UTF-8 names");
+            check(!art.deleteTile(0, player) && !art.renameTile(735, "禁止"), "built-in edit");
+            check(!art.renameTile(736, " 　 ") && !art.renameTile(736, "\n"), "blank rename");
             game.draw(canvas);
         });
+        String[] names = {"蜂蜜","铃声","星星","小花","礼物","彩带","草莓","小草","叶子","背包"};
+        for (int i = 0; i < names.length; i++) {
+            ByteArrayOutputStream data = new ByteArrayOutputStream();
+            int index = i;
+            onUi(() -> check(art.tile(100 + index).compress(Bitmap.CompressFormat.PNG, 100, data), "PNG sample"));
+            imp.read(new ByteArrayInputStream(data.toByteArray()), names[i] + ".png");
+        }
+        onUi(() -> art.refresh(player));
+        check(art.tileCount() == 747 && art.skinCount() == 745, "extra tiles " + imp.summary());
         tap("menu-1");
-        onUi(() -> game.gallery.search("新砖块"));
+        onUi(() -> game.gallery.search("我的砖块"));
         drag("option-736", "slot-3", false);
+        drag("option-740", "slot-5", false);
+        drag("option-746", "slot-7", false);
         tap("apply");
-        check(player.pool()[3] == 736, "newly imported tile selectable");
+        check(player.pool()[3] == 736 && player.pool()[5] == 740 && player.pool()[7] == 746,
+                "newly imported tiles selectable");
+        tap("play");
+        tap("tile-" + open(player.active()));
+        tap("tool-1");
+        tap("tile-" + open(player.active()));
+        tap("home");
+        record();
+    }
+
+    private AccessibilityNodeInfo dialogNode(String text) {
+        for (int i = 0; i < 30; i++) {
+            AccessibilityNodeInfo root = getUiAutomation().getRootInActiveWindow();
+            if (root != null) {
+                for (AccessibilityNodeInfo item : root.findAccessibilityNodeInfosByText(text))
+                    if (text.contentEquals(item.getText() == null ? "" : item.getText())) return item;
+            }
+            SystemClock.sleep(100);
+        }
+        throw new AssertionError("Missing dialog item " + text);
+    }
+
+    private void typeName(String old, String name) {
+        Bundle args = new Bundle();
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, name);
+        check(dialogNode(old).performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args), "enter text");
+        check(dialogNode("保存").performAction(AccessibilityNodeInfo.ACTION_CLICK), "save rename");
+        waitForIdleSync();
+    }
+
+    private void manage() throws Exception {
+        restored();
+        Art art = game.art;
+        Round active = player.active();
+        check(active.uses(740) && active.parked.size() == 1 && active.slots.size() == 1, "imported game");
+        tap("menu-1");
+        onUi(() -> game.gallery.search("我的砖块"));
+        drag("option-744", "slot-0", false);
+        tap("manage-tiles");
+        snapshot("manage-list");
+        check(game.find("delete-735") == null && game.find("rename-746") != null, "manage imports only");
+        // The number of rows varies by screen height. Wrap to the oldest page.
+        tap("prev");
+        frame();
+        check(game.find("delete-736") != null, "older items");
+        tap("next-page");
+        onUi(() -> game.tileManager.search("小花"));
+        tap("rename-740");
+        typeName("小花", "　春日花朵  ");
+        check(art.tileName(740).equals("春日花朵"), "rename");
+        onUi(() -> game.tileManager.search("春日花朵"));
+        snapshot("manage-search");
+        tap("delete-740");
+        snapshot("delete-confirm");
+        tap("cancel-delete");
+        check(art.isImported(740), "cancel deleted tile");
+        tap("delete-740");
+        onUi(() -> game.back());
+        check(art.isImported(740), "back deleted tile");
+        tap("delete-740");
+        tap("confirm-delete");
+        check(!art.selectable(740) && art.readable(740) && art.tileCount() == 746, "retired current tile");
+        check(player.pool()[5] < 736 && player.pool()[3] == 736 && player.pool()[7] == 746, "repair selected slot");
+        check(active.uses(740) && active == player.active() && active.usable(Round.UNDO), "game unchanged");
+        onUi(() -> game.tileManager.search("小草"));
+        tap("rename-744");
+        typeName("小草", " 123 ");
+        tap("close");
+        frame();
+        check(game.gallery.editor.at(0) == 744 && !game.gallery.editor.includes(740), "dirty draft survived");
+        tap("undo-edit");
+        check(!game.gallery.editor.dirty(), "undo restored deleted ID");
+        onUi(() -> game.gallery.search("123"));
+        check(game.gallery.hits.contains(744), "renamed numeric tile not searchable");
+        tap("back");
+        tap("settings");
+        tap("import");
+        tap("manage-tiles");
+        onUi(() -> game.tileManager.search("蜂蜜"));
+        tap("delete-737");
+        tap("confirm-delete");
+        check(!art.readable(737) && art.isImported(746) && art.tileId(art.tileCount() - 1) == 746, "stable IDs");
+        tap("close");
+        tap("close");
+        tap("resume");
+        check(game.page == HOME && game.modal == MeadowView.Popup.NONE, "nested return");
+        record();
+    }
+
+    private void reopen() throws Exception {
+        restored();
+        Art art = game.art;
+        check(art.tileName(744).equals("123") && art.tileName(746).equals("背包"), "durable name");
+        check(!art.selectable(740) && !art.readable(737) && art.tileCount() == 745, "durable deletion");
+        check(art.readable(740) && player.active().uses(740), "active image lost");
+        tap("play");
+        snapshot("with-retired");
+        tap("tool-2");
+        check(player.active().parked.size() == 1 && player.active().slots.isEmpty(), "saved undo");
+        tap("home");
+        ImageImport imp = new ImageImport(art, activity.getContentResolver(), value -> {});
+        ByteArrayOutputStream data = new ByteArrayOutputStream();
+        onUi(() -> art.tile(103).compress(Bitmap.CompressFormat.PNG, 100, data));
+        imp.read(new ByteArrayInputStream(data.toByteArray()), "重新导入.png");
+        onUi(() -> art.refresh(player));
+        check(art.isImported(747) && art.tileName(747).equals("重新导入") && !art.isImported(740),
+                "reimport reused deleted ID");
+        tap("restart");
+        tap("confirm");
+        check(!art.readable(740) && !player.active().uses(740) && player.active().uses(746), "retirement not purged");
+        tap("home");
+        tap("menu-1");
+        onUi(() -> game.gallery.search("重新导入"));
+        drag("option-747", "slot-0", false);
+        tap("apply");
+        tap("menu-1");
+        frame();
+        check(game.find("option-747") != null, "page containing sparse ID");
+        tap("manage-tiles");
+        tap("delete-747");
+        tap("confirm-delete");
+        check(!art.readable(747) && player.pool()[0] < 736, "last imported ID deleted");
+        tap("close");
+        tap("back");
+        record();
     }
 
     private void pasture() throws Exception {
+        restored();
+        check(!game.art.readable(747) && game.art.isImported(746), "high ID deletion on reload");
         // Feed the same model from its public actions, then interact with a multi-page herd.
         onUi(() -> {
             player.reducedMotion = true;

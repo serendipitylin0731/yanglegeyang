@@ -15,7 +15,7 @@ fi
 unsigned=app/build/outputs/apk/release/app-release-unsigned.apk
 version=$("$bt/aapt" dump badging "$unsigned" | sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p")
 : "${version:?Cannot read version}"
-name="Meadow-$version.apk"
+name="ZhuLeGeZhu-$version.apk"
 mkdir -p dist build
 "$bt/zipalign" -f -P 16 4 "$unsigned" build/meadow-aligned.apk
 "$bt/apksigner" sign --ks "$keys/meadow.p12" --ks-key-alias meadow \

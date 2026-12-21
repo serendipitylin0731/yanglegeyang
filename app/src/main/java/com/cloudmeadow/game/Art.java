@@ -4,6 +4,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.res.AssetManager;
 import android.database.Cursor;
+import android.database.DatabaseUtils;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 import android.graphics.Bitmap;
@@ -14,6 +15,7 @@ import android.graphics.Paint;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.util.LruCache;
+import android.util.SparseArray;
 
 import com.cloudmeadow.game.core.Player;
 
@@ -33,7 +35,10 @@ final class Art extends SQLiteOpenHelper {
     final Bitmap field, block, mask;
     final Typeface display;
     private final List<String[]> skins = new ArrayList<>(), themes = new ArrayList<>();
-    private final List<Extra> moreSkins = new ArrayList<>(), moreTiles = new ArrayList<>();
+    private final List<Extra> moreSkins = new ArrayList<>();
+    private final SparseArray<Extra> tiles = new SparseArray<>();
+    private final List<Integer> visibleTiles = new ArrayList<>(), retired = new ArrayList<>();
+    private int tileLimit;
     private final Set<String> embedded = new HashSet<>();
     private final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(16 * 1024 * 1024) {
         @Override protected int sizeOf(String key, Bitmap value) { return value.getAllocationByteCount(); }
@@ -46,7 +51,7 @@ final class Art extends SQLiteOpenHelper {
     }
 
     Art(Context context) {
-        super(context.getApplicationContext(), "meadow-art.sqlite", null, 1);
+        super(context.getApplicationContext(), "meadow-art.sqlite", null, 2);
         assets = context.getAssets();
         Typeface typeface;
         try { typeface = Typeface.createFromAsset(assets, "kuai.ttf"); }
@@ -74,45 +79,133 @@ final class Art extends SQLiteOpenHelper {
     }
 
     @Override public void onCreate(SQLiteDatabase db) {
-        db.execSQL("CREATE TABLE art (id INTEGER PRIMARY KEY, skin INTEGER NOT NULL, "
-                + "name TEXT NOT NULL, digest TEXT NOT NULL, image BLOB NOT NULL, UNIQUE(skin,digest))");
+        // Never recycle a face ID. Saved boards use these IDs, not the current gallery order.
+        db.execSQL("CREATE TABLE tiles (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, "
+                + "digest TEXT UNIQUE, image BLOB NOT NULL)");
+        db.execSQL("CREATE TABLE legacy_skins (id INTEGER PRIMARY KEY, name TEXT NOT NULL, image BLOB NOT NULL)");
     }
-    @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int version) { }
 
-    boolean contains(boolean skin, String digest) {
+    @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int version) {
+        // 1.0 and 1.1 stored both kinds of art in one table. IDs were positions within
+        // each kind, so separating the two ordered sets preserves all existing references.
+        if (oldVersion == 1) {
+            onCreate(db);
+            db.execSQL("INSERT INTO tiles(name,digest,image) SELECT name,digest,image FROM art WHERE skin=0 ORDER BY id");
+            db.execSQL("INSERT INTO legacy_skins(name,image) SELECT name,image FROM art WHERE skin=1 ORDER BY id");
+            db.execSQL("DROP TABLE art");
+        }
+    }
+
+    boolean contains(String digest) {
         if (embedded.contains(digest)) return true;
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT id FROM art WHERE skin=? AND digest=?",
-                new String[]{skin ? "1" : "0", digest})) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT 1 FROM tiles WHERE digest=?", new String[]{digest})) {
             return c.moveToFirst();
         }
     }
 
-    boolean add(boolean skin, String name, String digest, byte[] data) {
+    boolean addTile(String name, String digest, byte[] data) {
+        if (digest == null || embedded.contains(digest)) return false;
         ContentValues v = new ContentValues();
-        v.put("skin", skin ? 1 : 0);
         v.put("name", name);
         v.put("digest", digest);
         v.put("image", data);
-        return getWritableDatabase().insertWithOnConflict("art", null, v, SQLiteDatabase.CONFLICT_IGNORE) != -1;
+        return getWritableDatabase().insertWithOnConflict("tiles", null, v, SQLiteDatabase.CONFLICT_IGNORE) != -1;
     }
 
-    // Called on the UI thread. Never expose a bigger library with the previous ownership table.
-    void refresh(Player player) {
-        reload();
-        player.expand(skinCount(), tileCount());
-        player.appearances(appearances());
+    static String cleanName(String value) {
+        return Gallery.shortName(value.replaceAll("[\\p{Cntrl}\\u200B\\uFEFF]", "")
+                .replaceAll("^[\\s\\p{Z}]+|[\\s\\p{Z}]+$", ""), 50);
     }
 
-    // Entries are append-only. Reload the metadata after a batch, never all the bitmaps.
-    private void reload() {
-        moreSkins.clear();
-        moreTiles.clear();
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT id, skin, name FROM art ORDER BY id", null)) {
-            while (c.moveToNext()) {
-                (c.getInt(1) == 1 ? moreSkins : moreTiles).add(new Extra(c.getLong(0), c.getString(2)));
-            }
+    boolean renameTile(int id, String name) {
+        name = cleanName(name);
+        if (!isImported(id) || name.isEmpty()) return false;
+        Extra item = tiles.get(id);
+        ContentValues values = new ContentValues();
+        values.put("name", name);
+        if (getWritableDatabase().update("tiles", values, "id=? AND digest IS NOT NULL",
+                new String[]{String.valueOf(item.row)}) != 1) return false;
+        tiles.put(id, new Extra(item.row, name));
+        return true;
+    }
+
+    boolean inPlay(int id, Player player) {
+        return player.canContinue() && player.active().uses(id);
+    }
+
+    boolean deleteTile(int id, Player player) {
+        if (!isImported(id)) return false;
+        Extra item = tiles.get(id);
+        String[] args = {String.valueOf(item.row)};
+        if (inPlay(id, player)) {
+            // Hide it immediately and free the digest for re-import. Only this old
+            // board still has access to the picture, even after a process restart.
+            ContentValues values = new ContentValues();
+            values.putNull("digest");
+            if (getWritableDatabase().update("tiles", values, "id=? AND digest IS NOT NULL", args) != 1) return false;
+            retired.add(id);
+        } else {
+            if (getWritableDatabase().delete("tiles", "id=?", args) != 1) return false;
+            evictTile(id);
+        }
+        visibleTiles.remove(Integer.valueOf(id));
+        repair(player);
+        return true;
+    }
+
+    private void evictTile(int id) {
+        cache.remove("tiles" + tiles.get(id).row);
+        tiles.remove(id);
+    }
+
+    void releaseUnused(Player player) {
+        for (int i = retired.size() - 1; i >= 0; i--) {
+            int id = retired.get(i);
+            if (inPlay(id, player)) continue;
+            getWritableDatabase().delete("tiles", "id=? AND digest IS NULL",
+                    new String[]{String.valueOf(tiles.get(id).row)});
+            retired.remove(i);
+            evictTile(id);
         }
     }
+
+    // Only publish a new index after a batch has finished on the import thread.
+    void refresh(Player player) {
+        reload();
+        player.expand(skinCount(), tileLimit);
+        repair(player);
+    }
+
+    void repair(Player player) {
+        player.repairTiles(this::selectable, this::readable);
+    }
+
+    private void reload() {
+        moreSkins.clear();
+        visibleTiles.clear();
+        tiles.clear();
+        retired.clear();
+        SQLiteDatabase db = getReadableDatabase();
+        try (Cursor c = db.rawQuery("SELECT id,name FROM legacy_skins ORDER BY id", null)) {
+            while (c.moveToNext()) moreSkins.add(new Extra(c.getLong(0), c.getString(1)));
+        }
+        try (Cursor c = db.rawQuery("SELECT id,name,digest IS NULL FROM tiles ORDER BY id", null)) {
+            while (c.moveToNext()) {
+                int id = baseTiles() + c.getInt(0) - 1;
+                tiles.append(id, new Extra(c.getLong(0), c.getString(1)));
+                (c.getInt(2) == 0 ? visibleTiles : retired).add(id);
+            }
+        }
+        // Both save snapshots can legally refer to a just-deleted high ID.
+        tileLimit = baseTiles() + (int) DatabaseUtils.longForQuery(db,
+                "SELECT COALESCE(MAX(seq),0) FROM sqlite_sequence WHERE name='tiles'", null);
+    }
+
+    boolean readable(int id) { return id >= 0 && (id < baseTiles() || tiles.get(id) != null); }
+    boolean selectable(int id) { return readable(id) && !retired.contains(id); }
+    boolean isImported(int id) { return id >= baseTiles() && selectable(id); }
+    int tileLimit() { return tileLimit; }
+    int tileId(int index) { return index < baseTiles() ? index : visibleTiles.get(index - baseTiles()); }
 
     int[] appearances() {
         int[] groups = new int[skinCount()];
@@ -124,15 +217,14 @@ final class Art extends SQLiteOpenHelper {
     int baseSkins() { return skins.size(); }
     int baseTiles() { return 16 * themes.size(); }
     int skinCount() { return baseSkins() + moreSkins.size(); }
-    int tileCount() { return baseTiles() + moreTiles.size(); }
-    int pages() { return (tileCount() + 15) / 16; }
+    int tileCount() { return baseTiles() + visibleTiles.size(); }
     String skinName(int id) { return id < baseSkins() ? skins.get(id)[1] : moreSkins.get(id - baseSkins()).name; }
     String skinCode(int id) { return id < baseSkins() ? skins.get(id)[0] : "新" + (id - baseSkins() + 1); }
-    String tileName(int id) { return id < baseTiles() ? themes.get(id / 16)[2 + id % 16] : moreTiles.get(id - baseTiles()).name; }
+    String tileName(int id) { return id < baseTiles() ? themes.get(id / 16)[2 + id % 16] : tiles.get(id).name; }
     String themeName(int page) { return page < themes.size() ? themes.get(page)[1] : "我的砖块 " + (page - themes.size() + 1); }
     String themeCode(int page) { return page < themes.size() ? themes.get(page)[0] : "新" + (page - themes.size() + 1); }
-    Bitmap skin(int id) { return id < baseSkins() ? file("art/skins/" + id + ".png") : imported(moreSkins.get(id - baseSkins())); }
-    Bitmap tile(int id) { return id < baseTiles() ? file("art/tiles/" + id + ".png") : imported(moreTiles.get(id - baseTiles())); }
+    Bitmap skin(int id) { return id < baseSkins() ? file("art/skins/" + id + ".png") : imported("legacy_skins", moreSkins.get(id - baseSkins())); }
+    Bitmap tile(int id) { return id < baseTiles() ? file("art/tiles/" + id + ".png") : imported("tiles", tiles.get(id)); }
 
     Bitmap icon(String name) {
         String key = "icons/" + name + ".webp";
@@ -144,11 +236,11 @@ final class Art extends SQLiteOpenHelper {
         return image;
     }
 
-    private Bitmap imported(Extra item) {
-        String key = "custom" + item.row;
+    private Bitmap imported(String table, Extra item) {
+        String key = table + item.row;
         Bitmap b = cache.get(key);
         if (b == null) {
-            try (Cursor c = getReadableDatabase().rawQuery("SELECT image FROM art WHERE id=?",
+            try (Cursor c = getReadableDatabase().rawQuery("SELECT image FROM " + table + " WHERE id=?",
                     new String[]{String.valueOf(item.row)})) {
                 if (c.moveToFirst()) {
                     byte[] data = c.getBlob(0);

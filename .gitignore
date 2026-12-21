@@ -1,5 +1,6 @@
 .gradle/
 .local/
+.apk_server/cache/
 .signing/
 inputs/
 __pycache__/

@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -14,13 +15,14 @@ import java.util.zip.CRC32;
 /** The entire player state, including an unclaimed reward, is committed as one record. */
 public final class Player {
     private static final int LEGACY = 0x4d570002;
-    private static final int VERSION = 0x4d570003;
+    private static final int SINGLE_OFFER = 0x4d570003;
+    private static final int VERSION = 0x4d570004;
     private final Random random;
     private int priorPattern = -1;
     private final List<Integer> members = new ArrayList<>();
     private int[] flock;
     private int[] pool;
-    private int[] offer;
+    private final ArrayDeque<int[]> rewards = new ArrayDeque<>();
     private Round active;
     private int[] appearance;
     private int faceCount;
@@ -50,12 +52,20 @@ public final class Player {
     public int owned(int skin) { return flock[skin]; }
     public int[] pool() { return pool.clone(); }
     public Round active() { return active; }
-    public boolean pending() { return offer != null; }
-    public int candidate(int slot) { return offer[slot]; }
+    public boolean pending() { return !rewards.isEmpty(); }
+    public int unclaimed() { return rewards.size(); }
+    public int candidate(int slot) { return rewards.getFirst()[slot]; }
+
+    public boolean justWon() { return active != null && active.won(); }
 
     public boolean canContinue() {
-        return active != null && !pending() && (!active.full()
-                || active.usable(Round.UNDO) || active.usable(Round.MOVE_OUT));
+        return active != null && !active.full() && !active.won();
+    }
+
+    /** A full tray can be rescued in place. Leaving the result closes that board, but
+     * a win's three choices remain available independently of subsequent games. */
+    public void leaveResult() {
+        if (!canContinue()) active = null;
     }
 
     public void select(int[] types) {
@@ -64,16 +74,21 @@ public final class Player {
         pool = types.clone();
     }
 
+    public void repairTiles(TileSet.Available selectable, TileSet.Available readable) {
+        TileSet.repair(pool, selectable);
+        if (active != null) active.repairFaces(readable);
+    }
+
     /** A fresh round is distinct from resuming the existing one, even after a loss. */
     public boolean start() {
-        if (pending()) return false;
+        if (justWon()) return false;
         active = Deal.create(random.nextLong(), pool, priorPattern);
         priorPattern = active.pattern;
         return true;
     }
 
     public boolean pick(int tile) {
-        if (pending() || active == null || !active.pick(tile)) return false;
+        if (!canContinue() || !active.pick(tile)) return false;
         if (active.won()) drawOffer();
         return true;
     }
@@ -97,7 +112,7 @@ public final class Player {
     }
 
     private void drawOffer() {
-        offer = new int[3];
+        int[] offer = new int[3];
         for (int i = 0; i < 3; i++) {
             int choice;
             boolean used;
@@ -108,17 +123,17 @@ public final class Player {
             } while (used);
             offer[i] = choice;
         }
+        rewards.addFirst(offer);
     }
 
-    /** Idempotent across repeated taps. No game can be started until this is resolved. */
+    /** Claim exactly one of the three candidates shown for this win. */
     public int adopt(int slot) {
-        if (offer == null || slot < 0 || slot >= 3) return -1;
-        int id = offer[slot];
+        if (!pending() || slot < 0 || slot >= 3) return -1;
+        int id = rewards.removeFirst()[slot];
         flock[id]++;
         members.add(id);
         if (followNewest) buddy = id;
-        offer = null;
-        active = null;
+        if (justWon()) active = null;
         return id;
     }
 
@@ -138,8 +153,8 @@ public final class Player {
             for (int id : members) out.writeInt(id);
             out.writeInt(pool.length);
             for (int type : pool) out.writeInt(type);
-            out.writeBoolean(offer != null);
-            if (offer != null) for (int id : offer) out.writeInt(id);
+            out.writeInt(rewards.size());
+            for (int[] offer : rewards) for (int id : offer) out.writeInt(id);
             out.writeBoolean(active != null);
             if (active != null) active.write(out);
             CRC32 crc = new CRC32();
@@ -158,7 +173,7 @@ public final class Player {
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes));
         int version = in.readInt();
         boolean legacy = version == LEGACY;
-        if (!legacy && version != VERSION) throw new IOException("Profile version");
+        if (!legacy && version != SINGLE_OFFER && version != VERSION) throw new IOException("Profile version");
         Player p = new Player(skinCount, faceCount);
         if (legacy) {
             if (in.readUnsignedByte() > 2) throw new IOException("Invalid legacy setting");
@@ -191,14 +206,17 @@ public final class Player {
         }
         try { p.select(legacy ? TileSet.complete(selected) : selected); }
         catch (IllegalArgumentException invalid) { throw new IOException("Invalid tiles", invalid); }
-        if (in.readBoolean()) {
-            p.offer = new int[3];
+        int count = version == VERSION ? in.readInt() : (in.readBoolean() ? 1 : 0);
+        if (count < 0 || count > in.available() / 12) throw new IOException("Reward count");
+        for (int k = 0; k < count; k++) {
+            int[] offer = new int[3];
             for (int i = 0; i < 3; i++) {
                 int id = in.readInt();
                 if (id < 0 || id >= skinCount) throw new IOException("Invalid reward");
-                for (int j = 0; j < i; j++) if (p.offer[j] == id) throw new IOException("Duplicate reward");
-                p.offer[i] = id;
+                for (int j = 0; j < i; j++) if (offer[j] == id) throw new IOException("Duplicate reward");
+                offer[i] = id;
             }
+            p.rewards.addLast(offer);
         }
         if (in.readBoolean()) {
             // Version 1.0 put two obsolete progression fields before the board payload.
@@ -206,7 +224,7 @@ public final class Player {
                 throw new IOException("Invalid legacy board");
             p.active = Round.read(in, faceCount);
         }
-        if (p.pending() != (p.active != null && p.active.won())
+        if ((p.justWon() && !p.pending()) || (version != VERSION && p.pending() != p.justWon())
                 || in.readInt() != (int) crc.getValue() || in.available() != 0)
             throw new IOException("Incomplete profile");
         return p;

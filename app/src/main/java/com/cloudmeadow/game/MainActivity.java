@@ -36,7 +36,7 @@ import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
     interface Entry { void accept(String text); }
-    private static final int PICK_SKINS = 110, PICK_TILES = 111;
+    private static final int PICK_TILES = 111;
     private final ExecutorService imports = Executors.newSingleThreadExecutor();
     Art art;
     Player player;
@@ -52,6 +52,7 @@ public final class MainActivity extends Activity {
         store = new SaveStore(this);
         player = store.load(art);
         player.appearances(art.appearances());
+        art.releaseUnused(player);
         sounds = new Sounds(this, player);
         game = new MeadowView(this);
         Window window = getWindow();
@@ -118,6 +119,14 @@ public final class MainActivity extends Activity {
     }
 
     void ask(String title, String hint, String current, boolean numeric, Entry result) {
+        ask(title, hint, current, numeric, false, result);
+    }
+
+    void askName(String current, Entry result) {
+        ask("砖块改名", "输入新名称", current, false, true, result);
+    }
+
+    private void ask(String title, String hint, String current, boolean numeric, boolean rename, Entry result) {
         EditText field = new EditText(this);
         int margin = (int)(getResources().getDisplayMetrics().density * 23);
         field.setSingleLine();
@@ -125,20 +134,30 @@ public final class MainActivity extends Activity {
         field.setText(current);
         field.setSelectAllOnFocus(true);
         field.setInputType(numeric ? InputType.TYPE_CLASS_NUMBER : InputType.TYPE_CLASS_TEXT);
-        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(50)});
-        field.setImeOptions(numeric ? EditorInfo.IME_ACTION_DONE : EditorInfo.IME_ACTION_SEARCH);
+        field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(rename ? 100 : 50)});
+        field.setImeOptions(numeric || rename ? EditorInfo.IME_ACTION_DONE : EditorInfo.IME_ACTION_SEARCH);
         FrameLayout box = new FrameLayout(this);
         box.setPadding(margin, margin/2, margin, 0);
         box.addView(field);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setView(box)
                 .setNegativeButton("取消", null)
-                .setPositiveButton(numeric ? "跳转" : "搜索", (d, btn) -> result.accept(field.getText().toString()))
+                .setPositiveButton(numeric ? "跳转" : rename ? "保存" : "搜索", null)
                 .create();
+        Runnable submit = () -> {
+            if (!dialog.isShowing()) return;
+            String input = field.getText().toString();
+            if (rename) {
+                if (Art.cleanName(input).isEmpty()) { field.setError("名称不能为空"); return; }
+                if (input.codePointCount(0, input.length()) > 50) { field.setError("最多输入 50 个字"); return; }
+                input = Art.cleanName(input);
+            }
+            dialog.dismiss();
+            result.accept(input);
+        };
         field.setOnEditorActionListener((text, action, event) -> {
             if (action == EditorInfo.IME_ACTION_DONE || action == EditorInfo.IME_ACTION_SEARCH
-                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
-                dialog.dismiss();
-                result.accept(field.getText().toString());
+                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN)) {
+                submit.run();
                 return true;
             }
             return false;
@@ -146,11 +165,13 @@ public final class MainActivity extends Activity {
         if (dialog.getWindow() != null)
             dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> submit.run());
         field.requestFocus();
     }
 
     void credits() {
-        StringBuilder content = new StringBuilder("咩咩山谷  " + getString(R.string.version_name) + "\n\n皮肤、砖块来自本地素材包 skin.zip 和 block.zip，背景音乐来自本地音频文件。图片与音乐归各自权利人所有。本应用为独立项目。\n\n");
+        StringBuilder content = new StringBuilder(getString(R.string.app_name) + "  " + getString(R.string.version_name)
+                + "\n\n皮肤、砖块来自本地素材包 skin.zip 和 block.zip，背景音乐来自本地音频文件。图片与音乐归各自权利人所有。本应用为独立项目。\n\n");
         for (String name : new String[]{"licenses/fluent-emoji.txt", "licenses/zcool.txt"}) {
             try (BufferedReader br = new BufferedReader(new InputStreamReader(getAssets().open(name), StandardCharsets.UTF_8))) {
                 content.append(name.contains("fluent") ? "界面图标 · Fluent Emoji\n" : "标题字体 · 站酷快乐体\n");
@@ -169,19 +190,23 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("素材来源").setView(scroll).setPositiveButton("完成", null).show();
     }
 
-    void openFiles(boolean skins) {
+    Intent tilePicker() {
         Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         pick.addCategory(Intent.CATEGORY_OPENABLE);
-        pick.setType("*/*");
+        pick.setType("image/*");
         pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        pick.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "application/zip", "application/x-zip-compressed"});
-        try { startActivityForResult(pick, skins ? PICK_SKINS : PICK_TILES); }
+        return pick;
+    }
+
+    void openFiles() {
+        if (importing) { game.note("正在导入砖块"); return; }
+        try { startActivityForResult(tilePicker(), PICK_TILES); }
         catch (android.content.ActivityNotFoundException e) { game.note("未找到系统文件选择器"); }
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (result != RESULT_OK || data == null || (request != PICK_SKINS && request != PICK_TILES)) return;
+        if (result != RESULT_OK || data == null || request != PICK_TILES) return;
         List<Uri> items = new ArrayList<>();
         ClipData clips = data.getClipData();
         if (clips != null) {
@@ -192,11 +217,11 @@ public final class MainActivity extends Activity {
         } else if (data.getData() != null) items.add(data.getData());
         if (items.isEmpty() || importing) return;
         importing = true;
-        int oldSkins = art.skinCount(), oldTiles = art.tileCount();
-        importStatus = "正在读取文件";
+        int oldTiles = art.tileCount();
+        importStatus = "正在读取图片";
         game.invalidate();
         imports.execute(() -> {
-            ImageImport worker = new ImageImport(art, request == PICK_SKINS, getContentResolver(),
+            ImageImport worker = new ImageImport(art, getContentResolver(),
                     s -> runOnUiThread(() -> {
                         if (isDestroyed()) return;
                         importStatus = s;
@@ -209,7 +234,10 @@ public final class MainActivity extends Activity {
                 art.refresh(player);
                 importStatus = status;
                 game.save();
-                if (game.isGallery()) game.gallery.refreshAfterImport(oldSkins, oldTiles);
+                if (game.page == MeadowView.Page.TILES && art.tileCount() > oldTiles)
+                    game.gallery.refreshAfterImport(oldTiles);
+                if (game.modal == MeadowView.Popup.MANAGE_TILES)
+                    game.tileManager.afterImport(art.tileCount() > oldTiles);
                 if (game.modal != MeadowView.Popup.IMPORT) game.note(status);
                 game.invalidate();
             });

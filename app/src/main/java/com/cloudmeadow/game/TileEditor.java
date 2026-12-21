@@ -36,6 +36,12 @@ final class TileEditor {
 
     int at(int slot) { return draft.at(slot); }
     boolean dirty() { return !Arrays.equals(draft.tiles(), v.p.pool()); }
+    boolean includes(int id) { return draft.indexOf(id) >= 0; }
+
+    void repair() {
+        draft.repair(art::selectable);
+        if (!art.selectable(picked)) picked = -1;
+    }
 
     void begin(String target, float x, float y) {
         cancel();
@@ -102,7 +108,7 @@ final class TileEditor {
     void apply() {
         boolean changed = dirty();
         v.p.select(draft.tiles());
-        v.save();
+        v.checkpoint();
         v.show(v.galleryOrigin);
         v.note(changed && v.p.canContinue() ? "已保存，下次新开一局时生效" : "已保存 15 种砖块");
     }

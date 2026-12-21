@@ -16,6 +16,7 @@ import android.view.accessibility.AccessibilityNodeProvider;
 
 import com.cloudmeadow.game.core.Player;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -24,18 +25,19 @@ import static com.cloudmeadow.game.Ink.*;
 /** The canvas and its accessibility tree share one hit map. */
 final class MeadowView extends View {
     enum Page { HOME, GAME, SKINS, TILES, FLOCK, PRIZE, WELCOME }
-    enum Popup { NONE, SETTINGS, HELP, REDEAL, IMPORT, LEAVE_EDITOR }
+    enum Popup { NONE, SETTINGS, HELP, REDEAL, IMPORT, MANAGE_TILES, DELETE_TILE, LEAVE_EDITOR }
     final MainActivity host;
     final Player p;
     final Art art;
     final Ink u;
     final BoardScene board;
     final Gallery gallery;
+    final TileManager tileManager;
     final Menus menus;
     final Pasture pasture;
     Page page, galleryOrigin = Page.HOME;
     Popup modal = Popup.NONE;
-    Popup returnTo = Popup.NONE;
+    private final ArrayDeque<Popup> ancestors = new ArrayDeque<>();
     int chosen = -1, adopted = -1;
     long now, entered;
     float h, scale, originX, originY;
@@ -74,9 +76,10 @@ final class MeadowView extends View {
         access = new Access();
         board = new BoardScene(this);
         gallery = new Gallery(this);
+        tileManager = new TileManager(this);
         menus = new Menus(this);
         pasture = new Pasture(this);
-        page = p.pending() ? Page.PRIZE : Page.HOME;
+        page = p.justWon() ? Page.PRIZE : Page.HOME;
         entered = SystemClock.uptimeMillis();
         setFocusable(true);
         setClickable(true);
@@ -228,9 +231,11 @@ final class MeadowView extends View {
                     if (manager.isEnabled()) sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
                     return true;
                 }
-                if (modal == Popup.NONE && isGallery() && Math.abs(x - downX) > 50
-                        && Math.abs(x - downX) > Math.abs(y - downY) * 1.3f) {
-                    gallery.turn(x > downX ? -1 : 1);
+                if ((modal == Popup.MANAGE_TILES || (modal == Popup.NONE && isGallery()))
+                        && Math.abs(x - downX) > 50 && Math.abs(x - downX) > Math.abs(y - downY) * 1.3f) {
+                    int delta = x > downX ? -1 : 1;
+                    if (modal == Popup.MANAGE_TILES) tileManager.turn(delta);
+                    else gallery.turn(delta);
                 } else if (id != null && Math.hypot(x - downX, y - downY) < 22) {
                     performClick();
                     run(find(id));
@@ -275,6 +280,7 @@ final class MeadowView extends View {
     }
 
     void save() { host.store.save(p); }
+    void checkpoint() { host.store.flush(p); }
     void sound(int sound) { host.sounds.play(this, sound); }
     void note(String str) {
         note = str;
@@ -296,7 +302,12 @@ final class MeadowView extends View {
 
     void show(Page next) {
         modal = Popup.NONE;
-        returnTo = Popup.NONE;
+        ancestors.clear();
+        if (next == Page.HOME && (page == Page.GAME || page == Page.PRIZE)) {
+            p.leaveResult();
+            checkpoint();
+        }
+        art.releaseUnused(p);
         page = next;
         entered = SystemClock.uptimeMillis();
         setKeepScreenOn(page == Page.GAME);
@@ -304,14 +315,13 @@ final class MeadowView extends View {
     }
 
     void popup(Popup next) {
-        returnTo = next == Popup.NONE ? Popup.NONE : modal;
+        if (modal != Popup.NONE) ancestors.push(modal);
         modal = next;
         changed();
     }
 
     void closePopup() {
-        modal = returnTo;
-        returnTo = Popup.NONE;
+        modal = ancestors.isEmpty() ? Popup.NONE : ancestors.pop();
         changed();
     }
 
@@ -324,27 +334,32 @@ final class MeadowView extends View {
     boolean isGallery() { return page == Page.TILES || page == Page.SKINS || page == Page.FLOCK; }
 
     String playLabel() {
-        return p.pending() || p.canContinue() ? "继续挑战" : "新开一局";
+        return p.canContinue() ? "继续挑战" : "开始游戏";
     }
 
     void play() {
-        if (p.pending()) { show(Page.PRIZE); return; }
         if (p.canContinue()) show(Page.GAME);
         else start();
+    }
+
+    void rewards() {
+        if (!p.pending()) return;
+        chosen = -1;
+        show(Page.PRIZE);
     }
 
     void start() {
         if (!p.start()) { show(Page.PRIZE); return; }
         chosen = -1;
         board.newRound();
-        save();
+        checkpoint();
         show(Page.GAME);
     }
 
     void claim() {
         int id = p.adopt(chosen);
         if (id < 0) return;
-        save();
+        checkpoint();
         adopted = id;
         chosen = -1;
         sound(Sounds.SHEEP);

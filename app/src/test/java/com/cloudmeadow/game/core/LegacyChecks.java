@@ -6,15 +6,16 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.zip.CRC32;
 
-/** Write the original 1.0 wire format independently of the current save implementation. */
+/** Write the 1.0 and 1.1 wire formats independently of the current save implementation. */
 final class LegacyChecks {
     private LegacyChecks() {}
 
-    private static byte[] example(boolean completed) throws IOException {
+    private static byte[] example(boolean completed, boolean levels) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(bytes);
-        out.writeInt(0x4d570002);
-        out.writeByte(1); // Former difficulty setting
+        out.writeInt(levels ? 0x4d570002 : 0x4d570003);
+        if (levels) out.writeByte(1); // Former difficulty setting
+        else out.writeBoolean(false); // Muted music in 1.1
         out.writeInt(3);
         out.writeByte(1);
         out.writeBoolean(false);
@@ -23,9 +24,10 @@ final class LegacyChecks {
         out.writeBoolean(false);
         out.writeInt(1); // One companion
         out.writeInt(3);
-        out.writeInt(2); // Two selected tile types
+        out.writeInt(levels ? 2 : 15);
         out.writeInt(17);
         out.writeInt(119);
+        if (!levels) for (int i = 12; i >= 0; i--) out.writeInt(i);
         out.writeBoolean(completed);
         if (completed) {
             out.writeInt(2);
@@ -33,8 +35,10 @@ final class LegacyChecks {
             out.writeInt(4);
         }
         out.writeBoolean(true);
-        out.writeInt(2); // Former progression number
-        out.writeByte(1);
+        if (levels) {
+            out.writeInt(2); // Former progression number
+            out.writeByte(1);
+        }
         out.writeByte(1);
         out.writeLong(9302L);
         out.writeByte(Round.UNDO);
@@ -66,7 +70,7 @@ final class LegacyChecks {
     }
 
     static void run() throws IOException {
-        Player p = Player.decode(example(false), 5, 128);
+        Player p = Player.decode(example(false, true), 5, 128);
         if (!p.canContinue() || p.sound || !p.music || !p.reducedMotion || p.member(0) != 3
                 || !Arrays.equals(p.pool(), new int[]{17,119,0,1,2,3,4,5,6,7,8,9,10,11,12}))
             throw new AssertionError("Invalid migrated profile");
@@ -78,10 +82,20 @@ final class LegacyChecks {
             throw new AssertionError("Old board or props changed");
         if (!p.start() || p.active().total() != 270 || p.wins() != 1)
             throw new AssertionError("New rules not applied after migration");
-        p = Player.decode(example(true), 5, 128);
+        p = Player.decode(example(true, true), 5, 128);
         if (!p.pending() || p.canContinue() || p.start() || p.candidate(0) != 2 || p.candidate(1) != 1
                 || p.candidate(2) != 4 || p.adopt(2) != 4 || p.adopt(2) != -1 || p.wins() != 2)
             throw new AssertionError("Invalid migrated reward");
-        System.out.println("1.0 saved round, reserved tiles, undo, flock and pending reward migrated.");
+        for (boolean completed : new boolean[]{true, false}) {
+            p = Player.decode(example(completed, false), 5, 128);
+            if (p.music || p.pending() != completed || p.canContinue() == completed || p.wins() != 1
+                    || !Arrays.equals(p.pool(), new int[]{17,119,12,11,10,9,8,7,6,5,4,3,2,1,0}))
+                throw new AssertionError("Invalid migration from 1.1");
+            p.leaveResult();
+            p = Player.decode(p.encode(), 5, 128);
+            if (completed && (p.active() != null || !p.start() || p.adopt(0) != 2 || !p.canContinue()))
+                throw new AssertionError("Migrated deferred reward replaced a new game");
+        }
+        System.out.println("1.0 and 1.1 saved rounds, order, music, undo, flock and rewards migrated.");
     }
 }

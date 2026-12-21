@@ -179,10 +179,12 @@ final class Ink {
     }
 
     void chip(float x, float y, float w, float h, String str, int kind) {
-        int surface = kind == 1 ? HONEY : kind == 2 ? 0xff99dc7c : kind == 3 ? 0xffe8dfc9 : CREAM;
-        int side = kind == 1 ? HONEY_SIDE : kind == 2 ? 0xff50ae68 : kind == 3 ? 0xffc2b69a : TAN;
+        int surface = kind == 1 ? HONEY : kind == 2 ? 0xff99dc7c : kind == 3 ? 0xffe8dfc9
+                : kind == 4 ? 0xffffdbca : CREAM;
+        int side = kind == 1 ? HONEY_SIDE : kind == 2 ? 0xff50ae68 : kind == 3 ? 0xffc2b69a
+                : kind == 4 ? 0xffed8b66 : TAN;
         face(x, y, w, h, h * .46f, surface, side, kind == 3 ? 0xff99876d : BROWN, h * .088f);
-        words(str, x, y - .4f, h * .47f, kind == 3 ? 0xff978769 : kind == 2 ? PINE : BROWN,
+        words(str, x, y - .4f, h * .47f, kind == 3 ? 0xff978769 : kind == 2 ? PINE : kind == 4 ? 0xff9c3326 : BROWN,
                 Character.isDigit(str.charAt(str.length() - 1)) ? bold : art.display, w - 16, 0, 0);
     }
 
@@ -226,8 +228,7 @@ final class Ink {
         chevron(x, y, 12, direction, BROWN);
     }
 
-    void logo(float y) {
-        String name = "咩咩山谷";
+    void logo(String name, float y) {
         for (int pass = 0; pass < 3; pass++) {
             for (int i = 0; i < name.length(); i++) {
                 float x = CX + (i - 1.5f) * 76;

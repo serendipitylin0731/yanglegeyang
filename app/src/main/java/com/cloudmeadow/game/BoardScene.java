@@ -192,7 +192,7 @@ final class BoardScene {
 
     private void pick(int id, float fromX, float fromY) {
         Round b = p.active();
-        if (b == null || b.full() || p.pending()) return;
+        if (!p.canContinue()) return;
         int insert = b.insertAt(id);
         ArrayList<Integer> copy = new ArrayList<>(b.slots);
         if (!p.pick(id)) return;
@@ -202,11 +202,12 @@ final class BoardScene {
         // Any previous flight has already been committed to the model, so quick taps are safe.
         flying = p.reducedMotion ? null : copy;
         flyX = fromX; flyY = fromY; flyAt = insert;
-        v.sound(p.pending() ? Sounds.WIN : b.full() ? Sounds.WARNING : match ? Sounds.MATCH : Sounds.PICK);
-        v.save();
-        if (p.pending()) {
+        v.sound(b.won() ? Sounds.WIN : b.full() ? Sounds.WARNING : match ? Sounds.MATCH : Sounds.PICK);
+        if (b.full() || b.won()) v.checkpoint();
+        else v.save();
+        if (b.won()) {
             v.postDelayed(() -> {
-                if (p.pending() && p.active() == b && v.page == GAME) v.show(PRIZE);
+                if (p.active() == b && v.page == GAME) v.rewards();
             }, p.reducedMotion ? 0 : 360);
         }
     }
@@ -340,7 +341,7 @@ final class BoardScene {
         flying = null;
         if (tool == Round.SHUFFLE) mixTime = android.os.SystemClock.uptimeMillis();
         v.sound(Sounds.TOOL);
-        v.save();
+        v.checkpoint();
         v.changed();
     }
 

@@ -99,6 +99,22 @@ public final class Round {
     public boolean available(int tool) { return (tools & tool) != 0; }
     public int lastPick() { return last == null ? -1 : last.id; }
 
+    public boolean uses(int type) {
+        for (int face : faces) if (face == type) return true;
+        return false;
+    }
+
+    /** Only needed if recovering a backup snapshot from before the removal of a
+     * retired image. Remap a whole type together, including the tray and undo. */
+    void repairFaces(TileSet.Available readable) {
+        int fallback = 0;
+        for (int face : faces) if (!readable.has(face)) {
+            while (uses(fallback)) fallback++;
+            for (int i = 0; i < faces.length; i++) if (faces[i] == face) faces[i] = fallback;
+            fallback++;
+        }
+    }
+
     public boolean usable(int tool) {
         if (!available(tool) || won()) return false;
         if (tool == MOVE_OUT) return !tray.isEmpty();

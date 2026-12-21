@@ -19,12 +19,14 @@ final class Menus {
             case HELP: help(); break;
             case REDEAL: redeal(); break;
             case IMPORT: materials(); break;
+            case MANAGE_TILES: v.tileManager.draw(); break;
+            case DELETE_TILE: v.tileManager.confirm(); break;
             case LEAVE_EDITOR: leaveEditor(); break;
             default: break;
         }
     }
 
-    private float panel(String title, float height) {
+    float panel(String title, float height) {
         float cy = v.h / 2 - 2;
         u.panel(CX, cy, 354, height);
         float top = cy - height / 2;
@@ -42,7 +44,7 @@ final class Menus {
         u.dot(286 + (on ? 13 : -13), y - 1, 12, CREAM);
         if (on) u.tick(299, y-1, 10, JADE);
         v.target(id, label + (on ? "，已开启" : "，已关闭"), CX, y, 285, 46, () -> {
-            change.run(); v.save();
+            change.run(); v.checkpoint();
         });
     }
 
@@ -113,14 +115,15 @@ final class Menus {
         u.strong("皮肤 " + v.art.skinCount() + " 款", CX - 78, top + 171, 16, PINE);
         u.strong("砖块 " + v.art.tileCount() + " 张", CX + 78, top + 171, 16, PINE);
         if (busy) {
-            u.strong("正在导入素材…", CX, top + 249, 19, BROWN);
+            u.strong("正在导入砖块…", CX, top + 249, 19, BROWN);
             u.fit(v.host.importStatus, CX, top + 290, 15, PINE, 290);
             u.text("可以先关闭这个窗口", CX, top+336, 14, MUTED);
         } else {
-            u.fit("已内置整套素材，可继续添加自己的图片", CX, top + 228, 15, BROWN, 312);
-            u.fit("支持多选图片或 ZIP，自动跳过重复图片", CX, top + 257, 14, MUTED, 302);
-            v.chip("load-skins", "导入皮肤", CX-75, top + 313, 137, 48, 2, () -> v.host.openFiles(true));
-            v.chip("load-tiles", "导入砖块", CX+75, top + 313, 137, 48, 1, () -> v.host.openFiles(false));
+            int count = v.art.tileCount() - v.art.baseTiles();
+            u.fit("已导入 " + count + " 张砖块，可改名或删除", CX, top + 228, 15, BROWN, 312);
+            u.fit("支持一次选择多张图片，自动跳过重复项", CX, top + 257, 14, MUTED, 302);
+            v.chip("manage-tiles", "管理砖块", CX-75, top + 313, 137, 48, 2, v.tileManager::open);
+            v.chip("load-tiles", "导入砖块", CX+75, top + 313, 137, 48, 1, v.host::openFiles);
             u.fit(v.host.importStatus.isEmpty() ? "素材与游戏进度仅保存在这台设备上" : v.host.importStatus,
                     CX, top+367, 14, PINE, 305);
         }

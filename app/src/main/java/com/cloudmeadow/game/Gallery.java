@@ -32,14 +32,20 @@ final class Gallery {
         roster = false;
         if (section == TILES) editor.open();
         search("");
-        if (section == TILES) page = editor.at(0) / 16;
+        if (section == TILES) page = hits.indexOf(editor.at(0)) / 16;
         else if (section == SKINS && hits.contains(p.buddy)) page = hits.indexOf(p.buddy) / PER_SKIN_PAGE;
     }
 
-    void refreshAfterImport(int oldSkins, int oldTiles) {
+    void refreshAfterImport(int oldTiles) {
         search("");
-        if (section == SKINS && oldSkins < art.skinCount()) page = oldSkins / PER_SKIN_PAGE;
-        if (section == TILES && oldTiles < art.tileCount()) page = oldTiles / 16;
+        page = oldTiles / 16;
+    }
+
+    void refreshAfterEdit() {
+        int previous = page;
+        editor.repair();
+        search(query);
+        page = Math.min(previous, pages() - 1);
     }
 
     void dismiss() {
@@ -62,12 +68,14 @@ final class Gallery {
         boolean number = key.matches("[0-9]+");
         boolean tiles = section == TILES;
         int count = tiles ? art.tileCount() : art.skinCount();
-        for (int id = 0; id < count; id++) {
+        for (int index = 0; index < count; index++) {
+            int id = tiles ? art.tileId(index) : index;
             if (section == FLOCK && p.owned(id) == 0) continue;
             if (!key.isEmpty()) {
-                String code = (tiles ? art.themeCode(id / 16) : art.skinCode(id)).toLowerCase(Locale.ROOT);
-                String label = tiles ? art.themeName(id / 16) + " " + art.tileName(id) : art.skinName(id);
-                if (number ? !code.equals(key) : !label.toLowerCase(Locale.ROOT).contains(key) && !code.contains(key))
+                String code = (tiles ? art.themeCode(index / 16) : art.skinCode(id)).toLowerCase(Locale.ROOT);
+                String label = tiles ? art.themeName(index / 16) + " " + art.tileName(id) : art.skinName(id);
+                if (number ? !code.equals(key) && !(tiles && art.isImported(id) && art.tileName(id).contains(key))
+                        : !label.toLowerCase(Locale.ROOT).contains(key) && !code.contains(key))
                     continue;
             }
             hits.add(id);
@@ -107,7 +115,10 @@ final class Gallery {
                 if (p.wins() == 0) { open(SKINS); v.show(SKINS); }
                 else { roster = true; search(""); }
             });
-        } else v.icon("import", "导入图片或压缩包", WIDTH - 38, 35, "add", () -> v.popup(IMPORT));
+        } else if (section == TILES) {
+            v.chip("manage-tiles", "管理", WIDTH - 97, 35, 53, 34, 0, v.tileManager::open);
+            v.icon("import", "导入砖块", WIDTH - 38, 35, "add", v.host::openFiles);
+        }
         if (section == FLOCK && p.wins() == 0) {
             u.image(art.skin(p.buddy), CX, h * .335f, 177);
             u.heading("羊群还在路上", CX, h * .531f, 27, BROWN);
@@ -264,7 +275,7 @@ final class Gallery {
         boolean wearing = p.buddy == id && !p.followNewest;
         v.chip("wear", wearing ? "跟随新加入的羊" : "设为牧场伙伴", CX, cy + 164, 230, 51, 1, () -> {
             p.buddy = id; p.followNewest = wearing;
-            v.save(); dismiss(); v.note(wearing ? "将跟随下次加入的羊" : "已设为牧场伙伴");
+            v.checkpoint(); dismiss(); v.note(wearing ? "将跟随下次加入的羊" : "已设为牧场伙伴");
         });
     }
 
