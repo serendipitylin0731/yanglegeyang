@@ -109,7 +109,12 @@ public final class GameInstrumentation extends Instrumentation {
     private void fillTray() {
         Round b = player.active();
         for (int j = 0; j < 50 && !b.full(); j++) tap("tile-" + open(b));
-        check(b.full() && !player.canContinue(), "loss must not be resumable from home");
+        frame();
+        check(b.full() && b.awaitingRevival() == player.canContinue(), "incorrect full state");
+        check(game.find("tool-1") == null && game.find("tool-2") == null && game.find("tool-4") == null,
+                "available props on full tray");
+        check(b.awaitingRevival() == (game.find("revive") != null)
+                && b.lost() == (game.find("again") != null), "wrong overflow panel");
     }
 
     private void tap(String id) {
@@ -378,33 +383,68 @@ public final class GameInstrumentation extends Instrumentation {
         check(old.seed != b.seed && old.pattern != b.pattern && b.total() == 270, "new layout");
         snapshot("hard");
         fillTray();
+        snapshot("revive");
+        onUi(() -> game.back());
+        check(game.page == GAME && b.awaitingRevival(), "back answered revival");
+        tap("decline");
         snapshot("loss");
+        check(b.lost() && !player.canContinue() && game.find("revive") == null, "decline must end game");
         tap("home");
         freshHome();
         check(player.active() == null, "old loss still loaded");
         snapshot("after-loss");
         tap("play");
         check(player.active().seed != b.seed, "start returned to a failed board");
+        b = player.active();
         fillTray();
+        tap("revive");
+        check(b.revived() && b.slots.size() == 4 && b.parked.size() == 3, "revive three");
+        for (int t = 1; t <= 4; t *= 2) check(b.available(t), "revival consumed prop");
+        snapshot("rescue");
+        fillTray();
+        check(b.lost() && !player.canContinue(), "failed despite remaining props");
+        snapshot("second-loss");
         onUi(() -> game.back());
         freshHome();
         tap("play");
         b = player.active();
+        for (int j = 0; j < 3; j++) tap("tile-" + open(b));
+        tap("tool-1");
+        snapshot("parked");
+        int left = b.parked.get(0), centre = b.parked.get(1), right = b.parked.get(2);
+        RectF a = game.find("park-" + left).area, c = game.find("park-" + right).area;
+        tap("park-" + centre);
+        snapshot("parked-gap");
+        check(a.equals(game.find("park-" + left).area) && c.equals(game.find("park-" + right).area),
+                "reserve recentered");
+        tap("tool-2");
         fillTray();
-        tap("save-undo");
-        check(player.canContinue() && !b.available(Round.UNDO), "rescue undo");
-        fillTray();
-        tap("save-park");
-        check(b.slots.size() == 4 && b.parked.size() == 3, "rescue park");
-        snapshot("rescue");
+        tap("revive");
+        snapshot("stacked-reserve");
+        check(b.parked.size() == 6 && b.slots.size() == 4, "two rows of reserve");
+        for (int j = 0; j < 3; j++)
+            check(game.find("park-" + b.parked.get(j)) == null
+                    && game.find("park-" + b.parked.get(j+3)) != null, "reserve tap passed through");
+        tap("park-" + b.parked.get(4));
+        snapshot("stacked-open");
+        check(game.find("park-" + centre) != null && game.find("park-" + left) == null, "reserve reveal");
         tap("home");
         tap("restart");
         tap("confirm");
         check(player.active().remaining() == 270 && player.wins() == 1, "unlimited restarts");
-        fillTray(); // Stop the process directly on the loss panel with tools still available.
+        fillTray(); // Relaunch at the unanswered question.
+        record();
     }
 
     private void assets() throws Exception {
+        restored();
+        tap("play");
+        check(player.active().awaitingRevival(), "lost pending revival");
+        tap("revive");
+        tap("tool-1");
+        check(player.active().parked.size() == 6, "revived before move-out");
+        fillTray();
+        tap("home");
         freshHome();
         Art art = game.art;
         for (int i = 0; i < art.baseSkins(); i++) {
@@ -626,20 +666,25 @@ public final class GameInstrumentation extends Instrumentation {
     private final class BoardCanvas extends Canvas {
         private final Round board;
         private int next, faces;
-        private boolean base;
-        BoardCanvas(Round r) { super(screen); board = r; }
+        private RectF base;
+        private final RectF[] squares;
+        BoardCanvas(Round r) { super(screen); board = r; squares = new RectF[r.total()]; }
 
         @Override public void drawBitmap(Bitmap image, Rect src, RectF dst, Paint paint) {
             if (faces < board.remaining()) {
-                if (image == game.art.block) {
-                    check(!base, "base without artwork");
-                    base = true;
-                } else if (base && image != game.art.shade) {
+                if (image == game.art.face || image == game.art.dimFace) {
+                    check(base == null, "base without artwork");
                     while (next < board.total() && !board.present(next)) next++;
+                    check((image == game.art.face) == board.exposed(next), "wrong board shade");
+                    base = squares[next] = new RectF(dst);
+                } else if (base != null) {
                     check(image == game.art.tile(board.face(next++)) && paint.getAlpha() == 255,
                             "changed face or draw order");
+                    check(Math.abs(dst.width() / base.width() - .89f) < .001f
+                            && Math.abs(dst.centerX() - base.centerX()) < .001f
+                            && Math.abs(dst.top + dst.width()/2 - base.centerY()) < .001f, "artwork offset");
                     faces++;
-                    base = false;
+                    base = null;
                 }
             }
             super.drawBitmap(image, src, dst, paint);
@@ -655,6 +700,7 @@ public final class GameInstrumentation extends Instrumentation {
             MeadowView.Target t = game.find("tile-" + id);
             check((t != null) == r.exposed(id), "hidden or missing target in " + r.pattern);
             if (t == null) continue;
+            check(t.area.equals(trace.squares[id]), "painted square and hitbox differ");
             if (game.sidePiles()) check(t.area.width() >= 38, "small tile on short screen");
             check(t.area.left > 0 && t.area.right < Ink.WIDTH && t.area.top > 86
                     && t.area.bottom < game.board.messageY() - 22, "outside play area " + r.pattern);
@@ -692,12 +738,36 @@ public final class GameInstrumentation extends Instrumentation {
             onUi(() -> {
                 check(r.use(Round.UNDO), "undo reveal");
                 checkSurface();
-                check(r.use(Round.SHUFFLE), "shuffle halfway");
+                check(r.use(Round.SHUFFLE, game.sidePiles()), "shuffle halfway");
                 checkSurface();
             });
         }
         check(unique == seen.length, "missing motifs");
         checkPartialReveal();
+        checkShuffleAnimation();
+    }
+
+    private void checkShuffleAnimation() throws Exception {
+        onUi(game::start);
+        Round r = player.active();
+        int pattern = r.pattern;
+        for (int i = 0; i < 4; i++) tap("tile-" + open(r));
+        tap("tool-1");
+        snapshot("shuffle-before");
+        RectF spot = game.find("park-" + r.parked.get(0)).area;
+        onUi(() -> player.reducedMotion = false);
+        tap("tool-4");
+        SystemClock.sleep(520);
+        snapshot("shuffle-circle");
+        onUi(() -> check(game.targets.isEmpty(), "card selectable during shuffle"));
+        SystemClock.sleep(ShuffleMotion.DURATION - 500);
+        snapshot("shuffle-after");
+        check(r.pattern == pattern && r.parked.size() == 3 && r.slots.size() == 1
+                && spot.equals(game.find("park-" + r.parked.get(0)).area), "shuffle moved reserve");
+        onUi(() -> {
+            player.reducedMotion = true;
+            checkSurface();
+        });
     }
 
     private void checkPartialReveal() throws Exception {
@@ -706,10 +776,14 @@ public final class GameInstrumentation extends Instrumentation {
         int[] seam = TestPath.seam(r);
         int lower = seam[0];
         snapshot("seam-before");
+        Bitmap changed = Bitmap.createBitmap(screen.getWidth(), screen.getHeight(), screen.getConfig());
+        onUi(() -> {
+            TestPath.withAlternateFace(r, lower, () -> game.draw(new Canvas(changed)));
+            check(screen.sameAs(changed), "fully covered artwork leaked between tiles");
+        });
         for (int i = 1; i < seam.length - 1; i++) tap("tile-" + seam[i]);
         snapshot("seam-partial");
         check(r.covers(lower) == 1 && game.find("tile-" + lower) == null, "premature tap");
-        Bitmap changed = Bitmap.createBitmap(screen.getWidth(), screen.getHeight(), screen.getConfig());
         onUi(() -> {
             TestPath.withAlternateFace(r, lower, () -> game.draw(new Canvas(changed)));
             check(!screen.sameAs(changed), "partly visible artwork replaced or hidden");

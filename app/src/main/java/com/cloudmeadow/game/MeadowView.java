@@ -237,8 +237,12 @@ final class MeadowView extends View {
                     if (modal == Popup.MANAGE_TILES) tileManager.turn(delta);
                     else gallery.turn(delta);
                 } else if (id != null && Math.hypot(x - downX, y - downY) < 22) {
-                    performClick();
-                    run(find(id));
+                    Target target = find(id);
+                    boolean card = id.startsWith("tile-") || id.startsWith("park-");
+                    if (target != null && (!card || target.area.contains(x, y))) {
+                        performClick();
+                        run(target);
+                    }
                 } else if (Math.hypot(x - downX, y - downY) < 12 && page == Page.GAME
                         && modal == Popup.NONE && !p.active().full()) {
                     board.blockedAt(downX, downY);
@@ -373,6 +377,7 @@ final class MeadowView extends View {
     boolean back() {
         if (modal != Popup.NONE) closePopup();
         else if (page == Page.HOME) return false;
+        else if (page == Page.GAME && p.active().awaitingRevival()) return true;
         else if (isGallery()) gallery.dismiss();
         else show(Page.HOME);
         return true;

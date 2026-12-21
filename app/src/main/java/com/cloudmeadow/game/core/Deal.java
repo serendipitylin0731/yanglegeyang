@@ -108,8 +108,14 @@ public final class Deal {
         return out;
     }
 
-    /** Keep every visible/parked tile. Prefer an early way to finish existing pairs. */
-    static void shuffle(Round b, Random rnd) {
+    /** Change the footprint and solve the new cover graph with the existing
+     * stock. Prefer an early way to finish existing pairs in the tray. */
+    static void shuffle(Round b, Random rnd, boolean sidePiles) {
+        Round.Place[] places;
+        do {
+            places = Layouts.shuffle(b, rnd, sidePiles);
+        } while (sameFootprint(b, places));
+        b.rearrange(places);
         int[] order = removalOrder(b, rnd);
         Map<Integer, Integer> stock = new LinkedHashMap<>();
         for (int id : order) {
@@ -139,12 +145,29 @@ public final class Deal {
             if (b.faces[order[i]] != sequence.get(i)) different = true;
             b.faces[order[i]] = sequence.get(i);
         }
-        if (!different) {
+        if (!different && stock.size() > 1) {
             int j = order.length - 1;
             while (b.faces[order[j]] == b.faces[order[0]]) j--;
             int tmp = b.faces[order[0]];
             b.faces[order[0]] = b.faces[order[j]];
             b.faces[order[j]] = tmp;
         }
+    }
+
+    private static boolean sameFootprint(Round b, Round.Place[] next) {
+        Map<Integer, Integer> counts = new LinkedHashMap<>();
+        for (int i = 0; i < b.total(); i++) if (b.present(i)) {
+            Round.Place p = b.place(i);
+            int key = (p.x << 16) | (p.y & 0xffff);
+            Integer n = counts.get(key);
+            counts.put(key, n == null ? 1 : n + 1);
+        }
+        for (int i = 0; i < b.total(); i++) if (b.present(i)) {
+            int key = (next[i].x << 16) | (next[i].y & 0xffff);
+            Integer n = counts.get(key);
+            if (n == null || n == 0) return false;
+            counts.put(key, n - 1);
+        }
+        return true;
     }
 }

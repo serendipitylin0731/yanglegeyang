@@ -33,6 +33,7 @@ import java.util.Set;
 final class Art extends SQLiteOpenHelper {
     private final AssetManager assets;
     final Bitmap field, block, shade;
+    final Bitmap face, dimFace, rim, dimRim;
     final Typeface display;
     private final List<String[]> skins = new ArrayList<>(), themes = new ArrayList<>();
     private final List<Extra> moreSkins = new ArrayList<>();
@@ -61,11 +62,30 @@ final class Art extends SQLiteOpenHelper {
         field = bg != null ? bg : fallbackBackground();
         block = file("art/block_bg.png");
         shade = file("art/blackMask.png");
+        face = boardPart(true, false);
+        dimFace = boardPart(true, true);
+        rim = boardPart(false, false);
+        dimRim = boardPart(false, true);
         loadIndex("art/skins.tsv", skins);
         loadIndex("art/themes.tsv", themes);
         for (String[] s : skins) embedded.add(s[3]);
         loadIndex("art/tile-digests.txt", null);
         reload();
+    }
+
+    // The top 120x120 pixels form the physical tile. The final 15 pixels
+    // are its decorative lip, which belongs behind every playable surface.
+    private Bitmap boardPart(boolean front, boolean dim) {
+        int size = block.getWidth();
+        int height = front ? size : block.getHeight() - size;
+        Bitmap part = Bitmap.createBitmap(size, height, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(part);
+        // Carry the outline through transparent edge pixels at tile junctions.
+        if (front) canvas.drawColor(block.getPixel(1, size / 2));
+        int y = front ? 0 : -size;
+        canvas.drawBitmap(block, 0, y, null);
+        if (dim) canvas.drawBitmap(shade, 0, y, null);
+        return part;
     }
 
     private void loadIndex(String name, List<String[]> dest) {

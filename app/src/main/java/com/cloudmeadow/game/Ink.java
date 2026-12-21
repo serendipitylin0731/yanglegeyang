@@ -67,6 +67,16 @@ final class Ink {
     }
 
     void image(Bitmap b, float x, float y, float size) { image(b, x, y, size, size, 255); }
+
+    // Use hard edges on the board grid. Filtering the bitmap contents is fine,
+    // but blending the edge of each abutting rectangle lets lower faces leak.
+    void square(Bitmap b, float x, float y, float size) {
+        float r = size * .5f;
+        dst.set(x - r, y - r, x + r, y + r);
+        brush.setAntiAlias(false);
+        c.drawBitmap(b, null, dst, brush);
+        brush.setAntiAlias(true);
+    }
     void icon(String name, float x, float y, float size) { image(art.icon(name), x, y, size); }
 
     private void style(int color, float weight) {

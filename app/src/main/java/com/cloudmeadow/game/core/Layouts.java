@@ -111,6 +111,10 @@ final class Layouts {
     private Layouts() {}
 
     static Round.Place[] build(Random rng, int pattern, boolean sidePiles) {
+        return build(rng, pattern, sidePiles, Deal.TOTAL);
+    }
+
+    private static Round.Place[] build(Random rng, int pattern, boolean sidePiles, int count) {
         Motif motif = MOTIFS[pattern];
         int piles = 2 + rng.nextInt(3);
         int sideCount = 38 + rng.nextInt(16);
@@ -146,7 +150,7 @@ final class Layouts {
 
         // Deep layers cannot widen the shape again.
         List<Cell> footprint = footprint(core, inner);
-        int budget = Deal.TOTAL - sideCount;
+        int budget = count - sideCount;
         for (List<Cell> floor : floors) budget -= floor.size();
         int breadth = (core.size() + inner.size()) / 2;
         for (int left = budget; left > 0; ) {
@@ -159,7 +163,7 @@ final class Layouts {
         boolean transpose = columns ^ (!motif.upright && rng.nextBoolean());
         int mirrorX = rng.nextBoolean() ? 1 : -1;
         int mirrorY = motif.upright || rng.nextBoolean() ? 1 : -1;
-        List<Round.Place> result = new ArrayList<>(Deal.TOTAL);
+        List<Round.Place> result = new ArrayList<>(count);
         for (int level = floors.size() - 1; level >= 0; level--) {
             for (Cell c : floors.get(level))
                 result.add(new Round.Place((transpose ? c.y : c.x) * mirrorX * HALF,
@@ -167,6 +171,52 @@ final class Layouts {
         }
         fans(result, rng, piles, sideCount, sidePiles);
         return centred(result);
+    }
+
+    /** Cut a continuous slice through a new arrangement of this motif. Keeping consecutive
+     * courses prevents losing the offset layer between two aligned cards. */
+    static Round.Place[] shuffle(Round b, Random rng, boolean sidePiles) {
+        Round.Place[] field = build(rng, b.pattern, sidePiles, Math.max(b.total(), Deal.TOTAL));
+        int main = 0;
+        while (main < field.length && field[main].pile == 0) main++;
+        int fans = b.remaining() < 36 ? 0
+                : Math.round(b.remaining() * (field.length - main) / (float) field.length);
+        int count = b.remaining() - fans;
+        // At midgame start below the wide opening, and at endgame retain the
+        // named core itself. Never punch random holes in the middle of a stack.
+        int end = main;
+        int drop = Math.min(4, (main - count) * 5 / main);
+        while (drop-- > 0) {
+            int next = end - 1;
+            while (next > 0 && field[next - 1].layer == field[end - 1].layer) next--;
+            if (next < count) break;
+            end = next;
+        }
+        boolean[] use = new boolean[field.length];
+        for (int i = end - count; i < end; i++) use[i] = true;
+        int piles = field[field.length - 1].pile;
+        for (int i = main; i < field.length; ) {
+            int start = i, pile = field[i].pile;
+            while (i < field.length && field[i].pile == pile) i++;
+            int size = Math.max(fans - (field.length - i),
+                    Math.min(i - start, fans / (piles - pile + 1)));
+            for (int j = 0; j < size; j++) use[start + j] = true;
+            fans -= size;
+        }
+        // Preserve every id, including cards in the tray and reserve. Unused
+        // positions keep the footprint stable after a subsequent save/resume.
+        Round.Place[] result = new Round.Place[b.total()];
+        int live = 0, unused = 0;
+        for (int id = 0; id < result.length; id++) {
+            if (b.present(id)) {
+                while (!use[live]) live++;
+                result[id] = field[live++];
+            } else {
+                while (use[unused]) unused++;
+                result[id] = field[unused++];
+            }
+        }
+        return result;
     }
 
     // Extend each row around the core on its own grid. Isolated openings reveal

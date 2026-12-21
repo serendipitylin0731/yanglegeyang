@@ -73,10 +73,10 @@ final class Menus {
         for (int i = 0; i < 3; i++) v.board.card(1, CX + (i - 1) * 54, top + 98, 45);
         u.strong("先拿上层的牌，底下的牌会逐渐露出", CX, top + 153, 15, BROWN);
         u.text("点亮色牌，凑齐三个相同图案自动消除", CX, top + 181, 15, DARK);
-        u.text("七格装满时，可以用剩下的道具自救", CX, top + 208, 15, DARK);
+        u.text("首次满槽可复活移出 3 张，再满就失败", CX, top + 208, 15, DARK);
         u.box(CX, top + 321, 314, 164, 18, 0xfffff0cd);
         String[] names = {"移出","撤回","洗牌"};
-        String[] tips = {"把前 3 张放到暂存区，随时取回","还原上一步，包括刚消掉的牌","重排桌上的牌，保留槽内和暂存牌"};
+        String[] tips = {"暂存最左 3 张，叠放时先取上层","还原上一步，包括刚消掉的牌","按本局模板重新排列桌上的牌"};
         for (int i = 0; i < 3; i++) {
             float y = top + 267 + i * 39;
             u.box(79, y, 57, 29, 12, i == 0 ? 0xffb3e698 : i == 1 ? 0xffffda6d : 0xffb6e4fb);

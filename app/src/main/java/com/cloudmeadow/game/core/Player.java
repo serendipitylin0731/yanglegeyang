@@ -17,7 +17,8 @@ public final class Player {
     private static final int LEGACY = 0x4d570002;
     private static final int SINGLE_OFFER = 0x4d570003;
     private static final int QUEUED_OFFERS = 0x4d570004;
-    private static final int VERSION = 0x4d570005;
+    private static final int PATTERN_HISTORY = 0x4d570005;
+    private static final int VERSION = 0x4d570006;
     private final Random random;
     private int priorPattern = -1;
     private long unusedPatterns = Deal.ALL;
@@ -61,11 +62,10 @@ public final class Player {
     public boolean justWon() { return active != null && active.won(); }
 
     public boolean canContinue() {
-        return active != null && !active.full() && !active.won();
+        return active != null && !active.lost() && !active.won();
     }
 
-    /** A full tray can be rescued in place. Leaving the result closes that board, but
-     * a win's three choices remain available independently of subsequent games. */
+    /** Keep unanswered revival prompts and unclaimed rewards across restarts. */
     public void leaveResult() {
         if (!canContinue()) active = null;
     }
@@ -182,7 +182,8 @@ public final class Player {
         int version = in.readInt();
         boolean legacy = version == LEGACY;
         boolean singleOffer = legacy || version == SINGLE_OFFER;
-        if (!singleOffer && version != QUEUED_OFFERS && version != VERSION) throw new IOException("Profile version");
+        if (!singleOffer && version != QUEUED_OFFERS && version != PATTERN_HISTORY && version != VERSION)
+            throw new IOException("Profile version");
         Player p = new Player(skinCount, faceCount);
         if (legacy) {
             if (in.readUnsignedByte() > 2) throw new IOException("Invalid legacy setting");
@@ -231,9 +232,9 @@ public final class Player {
             // Version 1.0 put two obsolete progression fields before the board payload.
             if (legacy && (in.readInt() != p.wins() + 1 || in.readUnsignedByte() > 2))
                 throw new IOException("Invalid legacy board");
-            p.active = Round.read(in, faceCount);
+            p.active = Round.read(in, faceCount, version != VERSION);
         }
-        if (version == VERSION) {
+        if (version == VERSION || version == PATTERN_HISTORY) {
             p.unusedPatterns = in.readLong();
             if ((p.unusedPatterns & ~Deal.ALL) != 0 || (p.priorPattern >= 0
                     && p.unusedPatterns != Deal.ALL && (p.unusedPatterns & (1L << p.priorPattern)) != 0))

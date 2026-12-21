@@ -25,7 +25,7 @@ public final class TestPath {
             int area = 0, count = 0;
             for (int j = i + 1; j < round.total(); j++) {
                 Round.Place upper = round.place(j);
-                if (!round.exposed(j) || !upper.covers(lower)) continue;
+                if (!round.exposed(j) || !upper.overlaps(lower)) continue;
                 ids[++count] = j;
                 area += (Round.UNIT - Math.abs(upper.x - lower.x))
                         * (Round.UNIT - Math.abs(upper.y - lower.y));

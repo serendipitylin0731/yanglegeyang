@@ -22,7 +22,7 @@ final class SaveStore {
                 Player restored = Player.decode(Base64.decode(encoded, Base64.NO_WRAP), art.skinCount(), art.tileLimit());
                 // A previous process may have stopped on the loss panel, or between
                 // committing a tile deletion in SQLite and persisting the updated set.
-                if (restored.active() != null && restored.active().full()) restored.leaveResult();
+                if (restored.active() != null && restored.active().lost()) restored.leaveResult();
                 art.repair(restored);
                 // Keep the last readable snapshot when repairing a broken primary entry.
                 if ("previous".equals(key)) prefs.edit().putString("current", encoded).apply();

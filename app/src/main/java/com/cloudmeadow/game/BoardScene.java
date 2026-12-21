@@ -22,11 +22,13 @@ final class BoardScene {
     private static final float SLOT = 49;
     private static final String[] TOOL_NAMES = {"移出", "撤回", "洗牌"};
     private float step, mid, trayY, reserveY;
-    private Round measured;
+    private Round.Place measured;
+    private ShuffleMotion shuffle;
+    private float pitch, fieldY;
     private float boardColumns, boardRows;
     private float flyX, flyY;
-    private int flyAt, flashId = -1;
-    private long flyStart, start, flashTime, mixTime;
+    private int flyAt;
+    private long flyStart, start;
     private boolean match;
     private List<Integer> flying;
 
@@ -34,12 +36,11 @@ final class BoardScene {
     void newRound() {
         flying = null;
         start = android.os.SystemClock.uptimeMillis();
-        flashId = -1;
-        mixTime = 0;
+        shuffle = null;
     }
 
-    private float x(Round.Place place) { return CX + place.x * step / Round.UNIT; }
-    private float y(Round.Place place) { return mid + place.y * step / Round.UNIT; }
+    private float x(Round.Place place) { return CX + place.x * pitch / Round.UNIT; }
+    private float y(Round.Place place) { return fieldY + place.y * pitch / Round.UNIT; }
     private float slot(int i) { return CX + (i - 3) * SLOT; }
     float messageY() { return reserveY; }
 
@@ -54,7 +55,7 @@ final class BoardScene {
         float top = Math.max(96, Math.min(167, h * .166f));
         // Size the whole original footprint once. Removing an outside pile must
         // never move the remaining tap targets or change their size.
-        if (measured != b) {
+        if (measured != b.place(0)) {
             int halfWidth = 0, halfHeight = 0;
             for (int i = 0; i < b.total(); i++) {
                 halfWidth = Math.max(halfWidth, Math.abs(b.place(i).x));
@@ -62,19 +63,22 @@ final class BoardScene {
             }
             boardColumns = 1 + 2f * halfWidth / Round.UNIT;
             boardRows = 1.28f + 2f * halfHeight / Round.UNIT;
-            measured = b;
+            measured = b.place(0);
         }
         step = Math.min(54, Math.min((WIDTH - 20) / boardColumns, (end - top) / boardRows));
         mid = (top + end) / 2 - step * .0625f;
         header(b);
-        layout(b);
+        if (shuffle != null && (p.reducedMotion || shuffle.finished(v.now))) shuffle = null;
+        if (shuffle == null) layout(b);
+        else {
+            shuffle.draw(this, v.now, step, mid, Math.min(WIDTH, end - top) * .373f);
+            v.animateFrame();
+        }
         reserve(b);
         tray(b);
         tools(b, toolsY);
-        if (b.full() && flying == null) {
-            v.targets.clear();
-            lose(b);
-        }
+        if (b.full() || shuffle != null) v.targets.clear();
+        if (b.full() && flying == null) result(b);
     }
 
     private void header(Round b) {
@@ -96,73 +100,63 @@ final class BoardScene {
     }
 
     void card(int type, float x, float y, float width) {
-        card(type, x, y, width, false);
+        u.image(art.block, x, y + width * .0625f, width, width * 1.125f, 255);
+        artwork(type, x, y, width);
     }
 
-    private void card(int type, float x, float y, float width, boolean blocked) {
-        float height = width * 1.125f;
-        float cy = y + width * .0625f;
-        u.image(art.block, x, cy, width, height, 255);
-        // Shade only the base. The artwork always goes on top, at full opacity.
-        if (blocked) u.image(art.shade, x, cy, width, height, 255);
-        if (type >= art.baseTiles()) {
-            u.image(art.tile(type), x, y, width * .80f);
-        } else {
-            u.image(art.tile(type), x, cy, width, height, 255);
+    private void artwork(int type, float x, float y, float width) {
+        float side = width * .89f;
+        if (type >= art.baseTiles()) u.image(art.tile(type), x, y, side * .80f);
+        else {
+            // Built-in files have an extra transparent strip below the square.
+            u.image(art.tile(type), x, y + side * .0625f, side, side * 1.125f, 255);
         }
     }
 
     private void layout(Round b) {
         long dt = v.now - start;
-        boolean opening = dt < 300 && !p.reducedMotion;
-        long mix = v.now - mixTime;
-        boolean mixing = mix < 325 && !p.reducedMotion;
-        int[] left = new int[5];
-        for (int i = 0; i < b.total(); i++) if (b.present(i)) left[b.place(i).pile]++;
-        // Transform each stack together so dealing never exposes a lower layer first.
-        float scale = 1, lift = 0;
-        if (opening) {
+        pitch = step;
+        fieldY = mid;
+        if (dt < 300 && !p.reducedMotion) {
             float t = 1 - Math.max(0, dt / 300f);
-            scale -= .10f * t * t;
-            lift = 25 * t * t;
+            pitch *= 1 - .10f * t * t;
+            fieldY -= 25 * t * t;
             v.animateFrame();
         }
-        if (mixing) {
-            scale *= 1 - .27f * (float) Math.sin(mix * Math.PI / 325f);
-            v.animateFrame();
-        }
-        // Paint every card on the board, in physical order from bottom to top.
-        for (int i = 0; i < b.total(); i++) {
-            if (!b.present(i)) continue;
+        // The decorative bottom lip cannot cover the clickable face in the next row.
+        int[] left = new int[5];
+        for (int i = 0; i < b.total(); i++) if (b.present(i)) {
             Round.Place pt = b.place(i);
-            float x = CX + (x(pt) - CX) * scale, y = mid + (y(pt) - mid) * scale - lift;
-            float size = step * scale;
-            if (i == flashId && v.now - flashTime < 260 && !p.reducedMotion) {
-                x += Math.sin((v.now - flashTime) * .09f) * 2.1f;
-                v.animateFrame();
-            }
+            left[pt.pile]++;
+            u.image(b.exposed(i) ? art.rim : art.dimRim, x(pt), y(pt) + pitch * .5625f,
+                    pitch, pitch * .125f, 255);
+        }
+        // The same square determines occlusion, paint and the actual tap target.
+        for (int i = 0; i < b.total(); i++) if (b.present(i)) {
+            Round.Place pt = b.place(i);
+            float cx = x(pt), cy = y(pt);
             boolean open = b.exposed(i);
-            card(b.face(i), x, y, size, !open);
+            u.square(open ? art.face : art.dimFace, cx, cy, pitch);
+            artwork(b.face(i), cx, cy, pitch);
             if (!open) continue;
             if (pt.pile != 0 && left[pt.pile] > 1) {
-                u.badge(Integer.toString(left[pt.pile]), x + (x < CX ? -1 : 1) * size * .37f,
-                        y - .42f * size, 9.1f, 0xff53754a);
+                u.badge(Integer.toString(left[pt.pile]), cx + (cx < CX ? -1 : 1) * pitch * .37f,
+                        cy - .42f * pitch, 9.1f, 0xff53754a);
             }
             final int id = i;
-            final float fromX = x, fromY = y;
             v.target("tile-" + id, art.tileName(b.face(i)) + (pt.pile > 0 ? "，牌堆剩余 " + left[pt.pile] + " 张" : ""),
-                    x, y + size * .025f, size, size, () -> pick(id, fromX, fromY));
+                    cx, cy, pitch, pitch, () -> pick(id, cx, cy));
         }
     }
 
     void blockedAt(float x, float y) {
+        if (shuffle != null) return;
         Round b = p.active();
-        for (int id = b.total() - 1; id >= 0; id--) if (b.present(id) && !b.exposed(id)) {
+        for (int id = b.total() - 1; id >= 0; id--) if (b.present(id)) {
             Round.Place place = b.place(id);
-            if (Math.abs(x - x(place)) < step / 2 && Math.abs(y - y(place)) < step * .62f) {
-                flashId = id;
-                flashTime = android.os.SystemClock.uptimeMillis();
-                v.note("先拿走压在上面的砖块");
+            float dx = x - x(place), dy = y - y(place), half = pitch / 2;
+            if (dx >= -half && dx < half && dy >= -half && dy < half) {
+                if (!b.exposed(id)) v.note("先拿走压在上面的砖块");
                 return;
             }
         }
@@ -183,22 +177,29 @@ final class BoardScene {
         } else {
             u.box(CX, reserveY - 2, 247, 54, 18, 0xb8f7ffdc);
             u.strong("暂存", CX - 82, reserveY - 3, 16, PINE);
-            for (int i = 0; i < b.parked.size(); i++) {
-                final int id = b.parked.get(i);
-                float x = CX + 26 + (i - (b.parked.size() - 1) * .5f) * 53;
-                card(b.face(id), x, reserveY - 4, 43);
-                v.target("park-" + id, "取回" + art.tileName(b.face(id)), x, reserveY, 51, 52,
-                        () -> pick(id, x, reserveY - 4));
+            int[] height = new int[Round.COLUMNS];
+            for (int id : b.parked) height[b.column(id)]++;
+            for (int id : b.parked) {
+                int col = b.column(id);
+                boolean top = b.topOfReserve(id);
+                float x = CX + 26 + (col - 1) * 53, y = reserveY - 5;
+                card(b.face(id), x - (top ? 0 : 5), y + (top ? 0 : 3), 43);
+                if (!top) continue;
+                boolean stacked = height[col] > 1;
+                if (stacked) u.badge("2", x + 16, y - 15, 8.8f, PINE);
+                v.target("park-" + id, "取回" + art.tileName(b.face(id)) + (stacked ? "，下方还有一张" : ""),
+                        x, y + 2.5f, 43, 48, () -> pick(id, x, y));
             }
         }
     }
 
     private void pick(int id, float fromX, float fromY) {
         Round b = p.active();
-        if (!p.canContinue()) return;
+        if (!p.canContinue() || shuffle != null) return;
         int insert = b.insertAt(id);
         ArrayList<Integer> copy = new ArrayList<>(b.slots);
         if (!p.pick(id)) return;
+        v.changed();
         copy.add(insert, id);
         match = b.slots.size() < copy.size();
         flyStart = android.os.SystemClock.uptimeMillis();
@@ -262,7 +263,16 @@ final class BoardScene {
         if (t < 1) {
             float x = flyX + (slot(flyAt) - flyX) * ease;
             float y = flyY + (trayY-2 - flyY) * ease - 30 * (float)Math.sin(Math.PI * t);
-            card(b.face(flying.get(flyAt)), x, y, step + (45.7f - step) * ease);
+            float w = step + (45.7f - step) * ease;
+            card(b.face(flying.get(flyAt)), x, y, w);
+            // A revealed card becomes tappable only when the departing card
+            // has actually cleared it. Other cards still accept rapid taps.
+            for (int i = v.targets.size() - 1; i >= 0; i--) {
+                MeadowView.Target target = v.targets.get(i);
+                if ((target.id.startsWith("tile-") || target.id.startsWith("park-"))
+                        && target.area.intersects(x - w / 2, y - w / 2, x + w / 2, y + w * .625f))
+                    v.targets.remove(i);
+            }
         }
     }
 
@@ -337,32 +347,44 @@ final class BoardScene {
     private void use(int tool) {
         Round b = p.active();
         if (!b.available(tool)) { v.note("这个道具本局已用完"); return; }
-        if (!b.use(tool)) {
+        if (shuffle != null || b.full()) return;
+        ShuffleMotion motion = tool == Round.SHUFFLE && !p.reducedMotion ? new ShuffleMotion(b, pitch, fieldY) : null;
+        if (!b.use(tool, v.sidePiles())) {
             v.note(tool == Round.UNDO ? "刚拿过一张牌才能撤回" : tool == Round.MOVE_OUT ? "牌槽里还没有砖块" : "当前没有可交换的牌");
             return;
         }
         flying = null;
-        if (tool == Round.SHUFFLE) mixTime = android.os.SystemClock.uptimeMillis();
+        shuffle = motion;
+        if (shuffle != null) shuffle.deal(b, android.os.SystemClock.uptimeMillis());
         v.sound(Sounds.TOOL);
         v.checkpoint();
         v.changed();
     }
 
-    private void lose(Round b) {
+    private void decide(Round b, boolean accept) {
+        if (p.active() != b || !(accept ? b.revive() : b.declineRevival())) return;
+        if (accept) v.sound(Sounds.TOOL);
+        v.checkpoint();
+        v.changed();
+    }
+
+    private void result(Round b) {
         float cy = v.h * .5f;
-        boolean undo = b.usable(Round.UNDO), park = b.usable(Round.MOVE_OUT);
         v.dim();
-        u.panel(CX, cy, 343, 383);
-        u.image(art.skin(p.buddy), CX, cy - 167, 112);
-        u.heading("牌槽满了", CX, cy - 90, 31, BROWN);
-        u.text(undo || park ? "用一个道具继续这局" : "换个牌阵，再试一次吧", CX, cy - 52, 16, MUTED);
-        if (undo || park) {
-            if (undo) v.chip("save-undo", "撤回一步", CX - (park ? 72 : 0), cy - 5, 134, 45, 2, () -> use(Round.UNDO));
-            if (park) v.chip("save-park", "移出三张", CX + (undo ? 72 : 0), cy - 5, 134, 45, 2, () -> use(Round.MOVE_OUT));
+        u.panel(CX, cy, 343, 343);
+        u.image(art.skin(p.buddy), CX, cy - 154, 108);
+        if (b.awaitingRevival()) {
+            u.heading("是否复活？", CX, cy - 76, 32, BROWN);
+            u.strong("牌槽已满，复活可移出最左边的 3 张", CX, cy - 32, 16, PINE);
+            u.text("每局仅 1 次，再次满槽将挑战失败", CX, cy - 2, 15, MUTED);
+            v.button("revive", "复活", CX, cy + 56, 251, 52, () -> decide(b, true));
+            v.chip("decline", "不复活", CX, cy + 120, 148, 41, 0, () -> decide(b, false));
         } else {
-            u.fit(Deal.PATTERNS[b.pattern] + "　已消除 " + b.cleared() + " / " + b.total(), CX, cy, 16, PINE, 277);
+            u.heading("挑战失败", CX, cy - 76, 32, BROWN);
+            u.text(b.revived() ? "复活后牌槽再次装满" : "本局已结束", CX, cy - 34, 16, MUTED);
+            u.fit(Deal.PATTERNS[b.pattern] + "　已消除 " + b.cleared() + " / " + b.total(), CX, cy - 2, 17, PINE, 277);
+            v.button("again", "新开一局", CX, cy + 56, 251, 52, v::start);
+            v.chip("home", "回到牧场", CX, cy + 120, 148, 41, 0, () -> v.show(HOME));
         }
-        v.button("again", "新开一局", CX, cy + 65, 255, 54, v::start);
-        v.chip("home", "回到牧场", CX, cy + 132, 157, 40, 0, () -> v.show(HOME));
     }
 }

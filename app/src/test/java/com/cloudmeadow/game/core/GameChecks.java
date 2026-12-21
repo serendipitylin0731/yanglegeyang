@@ -44,6 +44,9 @@ public final class GameChecks {
                     }
                     if (q.layer > p.layer) {
                         check(j > i, "bad paint order");
+                        // A coincident upper card must itself pin an offset card in
+                        // between. It cannot become the direct cover in later play.
+                        if (higher == 0) check(p.x != q.x || p.y != q.y, "direct stack through a gap");
                         higher++;
                     }
                 }
@@ -290,7 +293,7 @@ public final class GameChecks {
         for (int id = 0; id < b.total(); id++) {
             Round.Place lower = b.place(id);
             if (lower.pile != 0 || lower.layer != top - 1 || b.covers(id) < 2) continue;
-            for (int j = 0; j < b.total(); j++) if (b.place(j).covers(lower)) {
+            for (int j = id + 1; j < b.total(); j++) if (b.place(j).overlaps(lower)) {
                 check(!b.exposed(id) && !b.pick(id), "partially covered tile opened too soon");
                 check(b.pick(j), "unable to remove a surface tile");
             }
@@ -322,20 +325,15 @@ public final class GameChecks {
     }
 
     private static void checkTools() throws IOException {
-        int failures = 0, undos = 0, shelfUndos = 0, swaps = 0;
+        int undos = 0, shelfUndos = 0, swaps = 0;
         for (int i = 0; i < 400; i++) {
             Player p = new Player(18, 128, RANDOM);
             p.select(FIRST);
             p.start();
             Round b = p.active();
             check(!b.use(Round.UNDO) && !b.use(Round.MOVE_OUT), "wasted prop");
-            while (!b.full() && b.remaining() > 0 && b.slots.size() < (i % 3 == 0 ? 4 : 7)) {
+            while (!b.full() && b.remaining() > 0 && b.slots.size() < (i % 3 == 0 ? 4 : 6)) {
                 check(p.pick(pickOpen(b, true)), "random pick");
-            }
-            if (b.full()) {
-                failures++;
-                check(!b.pick(pickOpen(b, false)), "full tray accepted another pick");
-                check(!b.usable(Round.SHUFFLE), "shuffle cannot rescue full hand");
             }
             p = restore(p, 18);
             b = p.active();
@@ -374,7 +372,104 @@ public final class GameChecks {
             check(p.start(), "restart");
             for (int t = 1; t < 8; t *= 2) check(p.active().available(t), "tool did not refill");
         }
-        System.out.println("Full tray " + failures + ", undo " + undos + ", reserve undo " + shelfUndos + ", shuffle " + swaps);
+        System.out.println("Undo " + undos + ", reserve undo " + shelfUndos + ", shuffle " + swaps);
+    }
+
+    private static void frozen(Round b) {
+        for (int tool = 1; tool <= Round.SHUFFLE; tool *= 2)
+            check(!b.usable(tool) && !b.use(tool), "prop bypassed full tray");
+        check(!b.pick(pickOpen(b, false)), "full tray accepted a pick");
+        for (int id : b.parked) check(!b.pick(id), "full tray accepted a parked card");
+    }
+
+    private static void checkRevival() throws IOException {
+        for (int i = 0; i < 120; i++) {
+            Player p = new Player(5, 128, RANDOM);
+            check(p.start(), "round start");
+            Round b = p.active();
+            boolean propFirst = i % 2 == 0;
+            int hole = i / 2 % 4;
+            if (propFirst) {
+                for (int j = 0; j < 3; j++) check(p.pick(pickOpen(b, true)), "first transfer");
+                check(b.use(Round.MOVE_OUT), "prop before revival");
+                if (hole < 3) check(p.pick(b.parked.get(hole)), "leave gap");
+            }
+            while (!b.full()) check(p.pick(pickOpen(b, true)), "fill before revival");
+            frozen(b);
+            List<Integer> old = new ArrayList<>(b.parked);
+            List<Integer> hand = new ArrayList<>(b.slots);
+            p = restore(p, 5);
+            b = p.active();
+            check(b.awaitingRevival() && b.revive() && b.revived() && !b.revive(), "revival lifecycle");
+            check(b.slots.equals(hand.subList(3, 7)) && b.parked.subList(old.size(), old.size()+3)
+                    .equals(hand.subList(0, 3)), "wrong revived cards");
+            if (!propFirst) {
+                old = new ArrayList<>(b.parked);
+                check(b.use(Round.MOVE_OUT), "prop after revival");
+                hole = 3;
+            }
+            check(b.parked.size() == old.size() + 3, "stack height");
+            for (int j = 0; j < old.size(); j++) {
+                int lower = old.get(j);
+                check(b.column(lower) == (j >= hole ? j + 1 : j), "park gap closed");
+                check(!b.topOfReserve(lower) && !b.pick(lower), "buried reserve selected");
+            }
+            int lower = old.get(0), col = b.column(lower), upper = b.parked.get(old.size()+col);
+            check(b.column(upper) == col && b.topOfReserve(upper), "wrong overlap");
+            check(p.pick(upper) && b.topOfReserve(lower), "parked cover not removed");
+            p = restore(p, 5);
+            b = p.active();
+            check(b.use(Round.UNDO) && !b.topOfReserve(lower) && b.topOfReserve(upper)
+                    && b.column(upper) == col, "undo failed to restack");
+            check(b.use(Round.SHUFFLE) && !b.pick(lower) && b.topOfReserve(upper), "shuffled reserve");
+            p = restore(p, 5);
+            b = p.active();
+            check(b.revived() && !b.topOfReserve(lower) && b.column(lower) == col, "stack save");
+            while (!b.full()) check(p.pick(pickOpen(b, true)), "second overflow");
+            check(b.lost() && !p.canContinue() && !b.revive(), "second overflow not final");
+            check(p.start() && !p.active().revived(), "revival did not reset");
+            b = p.active();
+            while (!b.full()) check(p.pick(pickOpen(b, true)), "fill before decline");
+            check(b.declineRevival() && b.lost() && !b.revive() && !p.canContinue(), "decline not final");
+            frozen(b);
+            check(restore(p,5).active().lost(), "decline did not persist");
+        }
+        System.out.println("Revival, refusal, both transfer orders, fixed gaps, undo and restored stacks.");
+    }
+
+    private static List<Integer> footprint(Round b) {
+        List<Integer> points = new ArrayList<>();
+        for (int i = 0; i < b.total(); i++) if (b.present(i))
+            points.add(1000 * b.place(i).x + b.place(i).y);
+        java.util.Collections.sort(points);
+        return points;
+    }
+
+    private static void checkShuffle() throws IOException {
+        int[] sizes = {270, 269, 253, 216, 175, 135, 96, 55, 36, 35, 20, 10, 4, 3, 2};
+        for (int n : sizes) {
+            Player p = new Player(5, 128, RANDOM);
+            for (int i = 0; i < Deal.PATTERNS.length; i++) {
+                boolean side = (i & 1) == 1;
+                check(p.start(side), "shuffle deal");
+                Round b = p.active();
+                List<Integer> path = new ArrayList<>();
+                Deal.build(b.seed, p.pool(), b.pattern, path, side);
+                for (int j = 0; j < b.total() - n; j++) check(p.pick(path.get(j)), "pre-shuffle path");
+                List<Integer> before = footprint(b);
+                int pattern = b.pattern;
+                TreeMap<Integer,Integer> stock = boardCounts(b);
+                check(b.use(Round.SHUFFLE, side) && !b.use(Round.SHUFFLE), "shuffle count");
+                check(pattern == b.pattern && !before.equals(footprint(b)), "shuffle motif or coordinates");
+                check(stock.equals(boardCounts(b)), "lost a face");
+                geometry(b);
+                Round copy = restore(p, 5).active();
+                check(footprint(copy).equals(footprint(b)) && Arrays.equals(b.faces, copy.faces)
+                        && copy.pattern == pattern, "layout lost on save");
+                geometry(copy);
+            }
+        }
+        System.out.println("Same-motif reshuffle of all 48 layouts at " + sizes.length + " remaining counts.");
     }
 
     private static void checkRewards() throws IOException {
@@ -469,7 +564,7 @@ public final class GameChecks {
                 && b.parked.equals(p.active().parked) && p.active().lastPick() == b.lastPick(), "partial game changed");
         check(!p.active().available(Round.MOVE_OUT) && p.active().use(Round.UNDO), "restored props");
         while (!p.active().full()) check(p.pick(pickOpen(p.active(), true)), "fill hand");
-        check(!p.canContinue(), "lost game without rescue");
+        check(p.active().declineRevival() && !p.canContinue(), "lost game without rescue");
         check(p.start() && boardCounts(p.active()).keySet().equals(new java.util.TreeSet<>(Arrays.asList(
                 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14))), "new set not applied");
         System.out.println("Saved selection order, independent music, unchanged current board and tool history.");
@@ -492,10 +587,15 @@ public final class GameChecks {
         }
         check(p.start(), "new game");
         while (!p.active().full()) check(p.pick(pickOpen(p.active(), true)), "fill hand with tools");
-        check(!p.canContinue() && p.active().usable(Round.UNDO), "loss can only be rescued in place");
-        check(p.active().use(Round.UNDO) && p.canContinue(), "rescued game resumes");
+        check(p.canContinue() && p.active().awaitingRevival(), "missing revival");
+        frozen(p.active());
+        p = restore(p, 20);
+        check(p.active().revive() && p.canContinue() && !p.active().revive(), "revival not once");
+        check(p.active().available(Round.MOVE_OUT) && !p.active().usable(Round.UNDO), "revival tool state");
+        p = restore(p, 20);
         while (!p.active().full()) check(p.pick(pickOpen(p.active(), true)), "second loss");
-        check(!p.canContinue() && p.active().usable(Round.MOVE_OUT), "a full tray is not a save");
+        check(!p.canContinue() && p.active().lost() && !p.active().revive(), "revival renewed on save");
+        frozen(p.active());
         p.leaveResult();
         p = restore(p, 20);
         check(!p.canContinue() && p.active() == null && p.unclaimed() == 4, "lost board closed on exit");
@@ -566,6 +666,8 @@ public final class GameChecks {
         LegacyChecks.run();
         checkSetsAndSaves();
         checkTools();
+        checkRevival();
+        checkShuffle();
         checkRewards();
         checkResults();
         checkDeletions();

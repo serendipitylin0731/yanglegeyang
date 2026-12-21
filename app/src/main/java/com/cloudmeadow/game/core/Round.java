@@ -15,6 +15,8 @@ public final class Round {
     public static final int MOVE_OUT = 1, UNDO = 2, SHUFFLE = 4;
     public static final int UNIT = 24;
     public static final int MAX_CARDS = 300;
+    public static final int COLUMNS = 3;
+    private enum Revival { READY, USED, DECLINED }
 
     public static final class Place {
         public final int x, y, layer, pile;
@@ -24,9 +26,8 @@ public final class Round {
             this.layer = layer;
             this.pile = pile;
         }
-        boolean covers(Place lower) {
-            return layer > lower.layer && Math.abs(x - lower.x) < UNIT
-                    && Math.abs(y - lower.y) < UNIT;
+        boolean overlaps(Place other) {
+            return Math.abs(x - other.x) < UNIT && Math.abs(y - other.y) < UNIT;
         }
     }
 
@@ -39,6 +40,10 @@ public final class Round {
     final int[][] below;
     private final List<Integer> tray = new ArrayList<>();
     private final List<Integer> reserve = new ArrayList<>();
+    // Insertion order gives the depth. A pick never changes the column, so a
+    // restored pick also returns to its old position, including across a save.
+    private final int[] column;
+    private Revival revival = Revival.READY;
     public final List<Integer> slots = Collections.unmodifiableList(tray);
     public final List<Integer> parked = Collections.unmodifiableList(reserve);
     private Move last;
@@ -66,15 +71,27 @@ public final class Round {
         Arrays.fill(onBoard, true);
         blockers = new int[n];
         below = new int[n][];
-        int[] buffer = new int[n];
-        for (int i = 0; i < n; i++) {
+        column = new int[n];
+        Arrays.fill(column, -1);
+        mapOverlaps();
+    }
+
+    private void mapOverlaps() {
+        // The same index order is used by the renderer, including for old saves.
+        int[] buffer = new int[total()];
+        for (int i = 0; i < total(); i++) {
             int size = 0;
             for (int j = 0; j < i; j++) {
-                if (places[i].covers(places[j])) buffer[size++] = j;
+                if (places[i].overlaps(places[j])) buffer[size++] = j;
             }
             below[i] = Arrays.copyOf(buffer, size);
         }
         rebuild();
+    }
+
+    void rearrange(Place[] next) {
+        System.arraycopy(next, 0, places, 0, total());
+        mapOverlaps();
     }
 
     private void rebuild() {
@@ -91,6 +108,9 @@ public final class Round {
     public int cleared() { return total() - remaining - tray.size() - reserve.size(); }
     public boolean won() { return cleared() == total(); }
     public boolean full() { return tray.size() >= CAPACITY; }
+    public boolean awaitingRevival() { return full() && revival == Revival.READY; }
+    public boolean lost() { return full() && revival != Revival.READY; }
+    public boolean revived() { return revival == Revival.USED; }
     public int face(int id) { return faces[id]; }
     public Place place(int id) { return places[id]; }
     public boolean present(int id) { return id >= 0 && id < total() && onBoard[id]; }
@@ -98,6 +118,16 @@ public final class Round {
     public int covers(int id) { return blockers[id]; }
     public boolean available(int tool) { return (tools & tool) != 0; }
     public int lastPick() { return last == null ? -1 : last.id; }
+    public int column(int id) { return column[id]; }
+
+    public boolean topOfReserve(int id) {
+        if (id < 0 || id >= total() || column[id] < 0) return false;
+        for (int i = reserve.size() - 1; i >= 0; i--) {
+            int tile = reserve.get(i);
+            if (column[tile] == column[id]) return tile == id;
+        }
+        return false;
+    }
 
     public boolean uses(int type) {
         for (int face : faces) if (face == type) return true;
@@ -116,16 +146,10 @@ public final class Round {
     }
 
     public boolean usable(int tool) {
-        if (!available(tool) || won()) return false;
+        if (!available(tool) || won() || full()) return false;
         if (tool == MOVE_OUT) return !tray.isEmpty();
         if (tool == UNDO) return last != null;
-        if (tool != SHUFFLE || full()) return false;
-        int first = -1;
-        for (int i = 0; i < total(); i++) if (onBoard[i]) {
-            if (first >= 0 && first != faces[i]) return true;
-            first = faces[i];
-        }
-        return false;
+        return tool == SHUFFLE && remaining >= 2;
     }
 
     /** Returns the index at which a new tile will be placed, before a possible match. */
@@ -137,7 +161,7 @@ public final class Round {
     }
 
     public boolean pick(int id) {
-        if (full() || (!exposed(id) && !reserve.contains(id))) return false;
+        if (full() || (!exposed(id) && !topOfReserve(id))) return false;
         if (available(UNDO)) last = new Move(id, tray, reserve);
         if (onBoard[id]) {
             onBoard[id] = false;
@@ -155,7 +179,31 @@ public final class Round {
         return true;
     }
 
-    public boolean use(int tool) {
+    private void moveToReserve() {
+        List<Integer> first = tray.subList(0, Math.min(COLUMNS, tray.size()));
+        for (int i = 0; i < first.size(); i++) column[first.get(i)] = i;
+        reserve.addAll(first);
+        first.clear();
+        last = null;
+    }
+
+    public boolean revive() {
+        if (!awaitingRevival()) return false;
+        revival = Revival.USED;
+        moveToReserve();
+        return true;
+    }
+
+    public boolean declineRevival() {
+        if (!awaitingRevival()) return false;
+        revival = Revival.DECLINED;
+        last = null;
+        return true;
+    }
+
+    public boolean use(int tool) { return use(tool, false); }
+
+    public boolean use(int tool, boolean sidePiles) {
         if (!usable(tool)) return false;
         if (tool == UNDO) {
             tray.clear();
@@ -168,11 +216,9 @@ public final class Round {
                 for (int lower : below[last.id]) blockers[lower]++;
             }
         } else if (tool == MOVE_OUT) {
-            List<Integer> first = tray.subList(0, Math.min(3, tray.size()));
-            reserve.addAll(first);
-            first.clear();
+            moveToReserve();
         } else {
-            Deal.shuffle(this, new Random(seed ^ (0x4f1bbcdcL * remaining) ^ tray.hashCode()));
+            Deal.shuffle(this, new Random(seed ^ (0x4f1bbcdcL * remaining) ^ tray.hashCode()), sidePiles);
         }
         last = null;
         tools &= ~tool;
@@ -183,6 +229,7 @@ public final class Round {
         out.writeByte(pattern);
         out.writeLong(seed);
         out.writeByte(tools);
+        out.writeByte(revival.ordinal());
         out.writeShort(total());
         for (int id = 0; id < total(); id++) {
             Place p = places[id];
@@ -194,18 +241,22 @@ public final class Round {
             out.writeBoolean(onBoard[id]);
         }
         writeIds(out, tray);
-        writeIds(out, reserve);
+        writeReserve(out, reserve);
         out.writeBoolean(last != null);
         if (last != null) {
             out.writeShort(last.id);
             writeIds(out, last.tray);
-            writeIds(out, last.reserve);
+            writeReserve(out, last.reserve);
         }
     }
 
     private static void writeIds(DataOutput out, List<Integer> list) throws IOException {
         out.writeByte(list.size());
         for (int i : list) out.writeShort(i);
+    }
+    private void writeReserve(DataOutput out, List<Integer> list) throws IOException {
+        writeIds(out, list);
+        for (int id : list) out.writeByte(column[id]);
     }
     private List<Integer> readIds(DataInput in, int limit) throws IOException {
         int n = in.readUnsignedByte();
@@ -219,12 +270,28 @@ public final class Round {
         return list;
     }
 
-    public static Round read(DataInput in, int faceCount) throws IOException {
+    private List<Integer> readReserve(DataInput in, boolean legacy) throws IOException {
+        int layers = (available(MOVE_OUT) ? 0 : 1) + (revived() ? 1 : 0);
+        List<Integer> ids = readIds(in, COLUMNS * layers);
+        int[] heights = new int[COLUMNS];
+        for (int i = 0; i < ids.size(); i++) {
+            int id = ids.get(i), col = legacy ? i : in.readUnsignedByte();
+            if (col >= COLUMNS || ++heights[col] > layers
+                    || (!legacy && column[id] >= 0 && column[id] != col))
+                throw new IOException("Invalid reserve column");
+            column[id] = col;
+        }
+        return ids;
+    }
+
+    static Round read(DataInput in, int faceCount, boolean legacy) throws IOException {
         int pattern = in.readUnsignedByte();
         long seed = in.readLong();
-        int tools = in.readUnsignedByte(), n = in.readUnsignedShort();
+        int tools = in.readUnsignedByte(), state = legacy ? 0 : in.readUnsignedByte();
+        int n = in.readUnsignedShort();
         if (n < 3 || n > MAX_CARDS || n % 3 != 0 || tools > 7
-                || pattern >= Deal.PATTERNS.length) throw new IOException("Invalid game");
+                || state >= Revival.values().length || pattern >= Deal.PATTERNS.length)
+            throw new IOException("Invalid game");
         Place[] places = new Place[n];
         int[] kinds = new int[n];
         boolean[] active = new boolean[n];
@@ -237,18 +304,24 @@ public final class Round {
         }
         Round r = new Round(places, pattern, seed);
         r.tools = tools;
+        r.revival = Revival.values()[state];
         System.arraycopy(kinds, 0, r.faces, 0, n);
         System.arraycopy(active, 0, r.onBoard, 0, n);
         r.rebuild();
         r.tray.addAll(r.readIds(in, CAPACITY));
-        r.reserve.addAll(r.readIds(in, 3));
+        r.reserve.addAll(r.readReserve(in, legacy));
         if (in.readBoolean()) {
             int id = in.readUnsignedShort();
             if (id >= n || active[id] || !r.available(UNDO)) throw new IOException("Invalid move");
-            r.last = new Move(id, r.readIds(in, CAPACITY - 1), r.readIds(in, 3));
+            r.last = new Move(id, r.readIds(in, CAPACITY - 1), r.readReserve(in, legacy));
+            List<Integer> after = new ArrayList<>(r.last.reserve);
+            after.remove(Integer.valueOf(id));
+            if (!after.equals(r.reserve) || !Collections.disjoint(r.last.tray, r.last.reserve))
+                throw new IOException("Invalid reserve history");
         }
+        if (legacy && r.full()) r.revival = Revival.DECLINED;
         if (!Collections.disjoint(r.tray, r.reserve) || r.cleared() % 3 != 0
-                || (r.available(MOVE_OUT) && !r.reserve.isEmpty())) throw new IOException("Invalid hand");
+                || (r.revival == Revival.DECLINED && !r.full())) throw new IOException("Invalid hand");
         return r;
     }
 }
