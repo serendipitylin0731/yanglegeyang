@@ -86,10 +86,10 @@ final class Layouts {
     }
 
     private static final class Column {
-        final int x, y, row, weight;
+        final int x, y, weight;
         int height = 1;
-        Column(int x, int y, int row, int weight) {
-            this.x = x; this.y = y; this.row = row; this.weight = weight;
+        Column(int x, int y, int weight) {
+            this.x = x; this.y = y; this.weight = weight;
         }
     }
 
@@ -99,7 +99,7 @@ final class Layouts {
         Motif motif = MOTIFS[pattern];
         int piles = 2 + rng.nextInt(3);
         int sideCount = 38 + rng.nextInt(16);
-        List<Column> columns = new ArrayList<>();
+        List<Column> surface = new ArrayList<>();
         int slopeX = rng.nextInt(5) - 2, slopeY = rng.nextInt(5) - 2;
         for (int r = 0; r < motif.rows.length; r++) {
             String row = motif.rows[r];
@@ -109,55 +109,113 @@ final class Layouts {
                 int x = (2 * c + 1 - row.length()) * UNIT / 2;
                 int y = (2 * r + 1 - motif.rows.length) * UNIT / 2;
                 int weight = cell == '+' ? 18 + rng.nextInt(18)
-                        : (cell == '@' ? 168 : 72) + (x * slopeX + y * slopeY) / 12 + rng.nextInt(32);
-                columns.add(new Column(x, y, r, weight));
+                        : (cell == '@' ? 192 : 63) + (x * slopeX + y * slopeY) / 12 + rng.nextInt(32);
+                surface.add(new Column(x, y, weight));
             }
         }
-        // Divide the exact budget among the deep cores, stairs and short shelves.
-        // Their different heights change the outline again during play.
+
+        List<Column> steps = terrace(surface, motif.rows.length, rng);
+        List<Column> columns = new ArrayList<>(surface);
+        columns.addAll(steps);
+        // Divide the exact budget among the towers, stepped regions and shallow edges.
         int mainCount = Deal.TOTAL - sideCount;
-        int depth = 1;
         for (int i = columns.size(); i < mainCount; i++) {
             Column best = columns.get(0);
             for (Column c : columns)
                 if (c.weight * best.height > best.weight * c.height) best = c;
-            depth = Math.max(depth, ++best.height);
+            best.height++;
         }
 
+        // The two footprints interleave. Aligned runs hide their own successors,
+        // while a landing can bridge several different columns on the next floor.
+        List<List<Column>> floors = new ArrayList<>();
+        int left = mainCount - stack(floors, surface, 1);
+        while (left > 0) {
+            left -= stack(floors, steps, 3 + rng.nextInt(3));
+            left -= stack(floors, surface, 4 + rng.nextInt(3));
+        }
         boolean transpose = !motif.upright && rng.nextBoolean();
         int mirrorX = rng.nextBoolean() ? 1 : -1;
         int mirrorY = motif.upright || rng.nextBoolean() ? 1 : -1;
-        int run = 3 + rng.nextInt(3);
-        // Neighbouring rows can be offset by half a tile. Quarter, three-eighth
-        // and half-tile steps keep a crossing at least 3 units wide.
-        int stepX = 6 + 3 * rng.nextInt(3), stepY = 5 + rng.nextInt(8);
-        int phase = rng.nextInt(2), mode = rng.nextInt(6);
         List<Round.Place> result = new ArrayList<>(Deal.TOTAL);
-        for (int level = depth - 1; level >= 0; level--) {
-            // Repeat positions to form the towers. At each landing change the offset
-            // of an entire row at once, never of one card within that row. Each card
-            // underneath still overlaps its predecessor by at least half in each axis.
-            int landing = (level + run - 1) / run;
-            int odd = landing % 2;
-            int dy = mode == 0 || mode == 3 ? 0 : mode == 5 ? landing / 2 % 2 : odd;
-            for (Column c : columns) if (level < c.height) {
-                int alternating = (c.row + phase) % 2;
-                int dx;
-                switch (mode) {
-                    case 0: dx = odd * stepX; break;                 // horizontal stairs
-                    case 1: dx = 0; break;                           // vertical stairs
-                    case 2: dx = odd * stepX; break;                 // diagonal stairs
-                    case 3: dx = odd * (alternating == 0 ? 4 : stepX); break;
-                    case 4: dx = odd * alternating * stepX; break;   // interlocking rows
-                    default: dx = (landing + 1) / 2 % 2 * stepX;    // four-way turn
-                }
-                int x = c.x + dx, y = c.y + dy * stepY;
-                result.add(new Round.Place((transpose ? y : x) * mirrorX, (transpose ? x : y) * mirrorY,
-                        depth - 1 - level, 0));
-            }
+        for (int level = floors.size() - 1; level >= 0; level--) {
+            for (Column c : floors.get(level))
+                result.add(new Round.Place((transpose ? c.y : c.x) * mirrorX, (transpose ? c.x : c.y) * mirrorY,
+                        floors.size() - 1 - level, 0));
         }
         fans(result, rng, piles, sideCount);
         return centred(result);
+    }
+
+    /** Build a second footprint between the rows of the first. Its outline follows
+     * the actual tower locations, so a wide part can connect to a narrow staircase.
+     * Every added card must be at least a quarter covered by one surface card. */
+    private static List<Column> terrace(List<Column> surface, int rows, Random rng) {
+        int mode = rng.nextInt(5), phase = rng.nextInt(2) * (UNIT / 2);
+        List<Column> steps = rowsBetween(surface, rows, rng, mode, phase, 45 + rng.nextInt(41));
+        // A sparse outline can align with gaps in the grid. Try full rows in
+        // either phase if that would leave independent stacks instead of steps.
+        if (hasSharedSteps(surface, steps)) return steps;
+        steps = rowsBetween(surface, rows, rng, 0, phase, 100);
+        if (hasSharedSteps(surface, steps)) return steps;
+        return rowsBetween(surface, rows, rng, 0, UNIT / 2 - phase, 100);
+    }
+
+    private static boolean hasSharedSteps(List<Column> surface, List<Column> steps) {
+        if (steps.size() < surface.size()) return false;
+        int shared = 0;
+        for (Column step : steps) {
+            int covers = 0;
+            for (Column c : surface)
+                if (Math.abs(step.x - c.x) < UNIT && Math.abs(step.y - c.y) < UNIT) covers++;
+            if (covers > 1) shared++;
+        }
+        return shared >= 6 && steps.size() - shared >= 2;
+    }
+
+    private static List<Column> rowsBetween(List<Column> surface, int rows, Random rng,
+                                            int mode, int phase, int edgeChance) {
+        List<Column> steps = new ArrayList<>();
+        int half = UNIT / 2, reach = 3 * UNIT;
+        for (int y = -reach + (rows % 2) * half, row = 0; y <= reach; y += UNIT, row++) {
+            int shift = phase;
+            switch (mode) {
+                case 0: break;                                                       // straight
+                case 1: if (row % 2 == 0) shift = half - phase; break;              // zigzag
+                case 2: if (y < 0) shift = half - phase; break;                     // two banks
+                case 3: if (Math.abs(y) < UNIT * 2) shift = half - phase; break;    // central bridge
+                default: shift += half / 2;                                         // diagonal
+            }
+            for (int x = -reach + shift; x <= reach; x += UNIT) {
+                int count = 0, weight = 0, peak = 0;
+                for (Column top : surface) {
+                    if (Math.abs(x - top.x) > half || Math.abs(y - top.y) > half) continue;
+                    count++;
+                    weight += top.weight;
+                    peak = Math.max(peak, top.weight);
+                }
+                if (count == 0 || (count == 1 && rng.nextInt(100) >= edgeChance)) continue;
+                int strength = (weight / count + peak) / 2;
+                int factor = count == 1 ? 34 : count == 2 ? 65 : 85;
+                steps.add(new Column(x, y, strength * factor / 100 + rng.nextInt(10)));
+            }
+        }
+        return steps;
+    }
+
+    private static int stack(List<List<Column>> floors, List<Column> columns, int run) {
+        int used = 0;
+        for (int i = 0; i < run; i++) {
+            List<Column> floor = new ArrayList<>();
+            for (Column c : columns) if (c.height > 0) {
+                floor.add(c);
+                c.height--;
+            }
+            if (floor.isEmpty()) break;
+            used += floor.size();
+            floors.add(floor);
+        }
+        return used;
     }
 
     private static final class Bounds {
@@ -174,10 +232,10 @@ final class Layouts {
     }
 
     private static final class Fan {
-        final int x, y;
+        final int x, y, spread;
         final boolean vertical;
-        Fan(int x, int y, boolean vertical) {
-            this.x = x; this.y = y; this.vertical = vertical;
+        Fan(int x, int y, boolean vertical, int spread) {
+            this.x = x; this.y = y; this.vertical = vertical; this.spread = spread;
         }
     }
 
@@ -192,7 +250,7 @@ final class Layouts {
                 for (Round.Place p : places) if (Math.abs(p.x - x) < 32 && Math.abs(p.y - y) < 32) {
                     clear = false; break;
                 }
-                if (clear) fans.add(new Fan(x, y, rng.nextBoolean()));
+                if (clear) fans.add(new Fan(x, y, rng.nextBoolean(), 4 + rng.nextInt(3)));
             }
         }
         if (fans.size() >= count && rng.nextInt(3) == 0) {
@@ -215,9 +273,13 @@ final class Layouts {
             int n = cards / (count - i);
             if (i + 1 < count) n += rng.nextInt(5) - 2;
             cards -= n;
-            int spread = 4 + rng.nextInt(3), direction = rng.nextBoolean() ? 1 : -1;
+            int direction = rng.nextBoolean() ? 1 : -1;
+            // A long fan spans more than a tile. Quantise its offsets so two
+            // distant cards cannot brush each other by just one unit.
+            int tick = f.spread > 10 ? UNIT / 8 : 1;
+            int halfTicks = f.spread / tick;
             for (int layer = 0; layer < n; layer++) {
-                int d = direction * (2 * spread * layer / (n - 1) - spread);
+                int d = direction * tick * (2 * halfTicks * layer / (n - 1) - halfTicks);
                 places.add(new Round.Place(f.x + (f.vertical ? 0 : d), f.y + (f.vertical ? d : 0), layer, i + 1));
             }
         }
@@ -229,9 +291,12 @@ final class Layouts {
         int middle = vertical ? (b.top + b.bottom) / 2 : (b.left + b.right) / 2;
         int spacing = n == 4 ? 40 : n == 3 ? 48 + rng.nextInt(13) : 60 + rng.nextInt(61);
         if (n == 1) middle += (rng.nextInt(3) - 1) * 45;
+        // Longer fans use the spare space of a one- or two-pile bank.
+        int room = Math.min(16, (spacing - UNIT - 2) / 2);
+        int spread = room - rng.nextInt(3);
         for (int i = 0; i < n; i++) {
             int pos = middle + (2 * i - n + 1) * spacing / 2;
-            fans.add(vertical ? new Fan(edge, pos, true) : new Fan(pos, edge, false));
+            fans.add(vertical ? new Fan(edge, pos, true, spread) : new Fan(pos, edge, false, spread));
         }
     }
 

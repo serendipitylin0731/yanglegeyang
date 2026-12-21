@@ -92,6 +92,16 @@ public final class GameChecks {
             check(kinds == 15, "wrong number of faces");
             for (int face : pool) check(totals[face] == 18, "wrong copy count");
             check(coreOpen >= 12 && coreOpen <= 23, "surface size");
+            int shared = 0, single = 0;
+            for (int id = 0; id < b.total(); id++) {
+                Round.Place place = b.place(id);
+                if (place.pile != 0 || place.layer != depth - 2) continue;
+                int covers = b.covers(id);
+                check(covers >= 1 && covers <= 4, "uncovered or overloaded second layer");
+                if (covers == 1) single++;
+                else shared++;
+            }
+            check(shared >= 6 && single >= 2 && single + shared >= coreOpen, "missing interlocking steps");
             check(piledOpen >= 2 && piledOpen <= 4, "fan count");
             for (int f = 1; f < piles.length; f++)
                 check(f <= piledOpen ? piles[f] >= 6 : piles[f] == 0, "missing fan");
@@ -161,9 +171,29 @@ public final class GameChecks {
                 previous = b.pattern;
                 p = restore(p, 5);
                 check(p.active().pattern == previous && p.active().seed == b.seed, "wrong resumed layout");
+                // Work on the original so that the restored player keeps an untouched deal.
+                checkSharedReveal(b);
             }
         }
         System.out.println("Four complete 48-layout cycles, restoring the save after every draw.");
+    }
+
+    private static void checkSharedReveal(Round b) {
+        int top = 0;
+        for (int id = 0; id < b.total(); id++)
+            if (b.place(id).pile == 0) top = Math.max(top, b.place(id).layer);
+        for (int id = 0; id < b.total(); id++) {
+            Round.Place lower = b.place(id);
+            if (lower.pile != 0 || lower.layer != top - 1 || b.covers(id) < 2) continue;
+            for (int j = 0; j < b.total(); j++) if (b.place(j).covers(lower)) {
+                check(!b.exposed(id) && !b.pick(id), "partially covered tile opened too soon");
+                check(b.pick(j), "unable to remove a surface tile");
+            }
+            check(b.exposed(id), "removing last blocker did not reveal card");
+            check(b.use(Round.UNDO) && !b.exposed(id) && b.covers(id) == 1, "undo did not hide card");
+            return;
+        }
+        throw new AssertionError("no shared landing");
     }
 
     private static int pickOpen(Round b, boolean preferUnique) {
