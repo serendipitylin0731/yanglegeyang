@@ -2,23 +2,29 @@ package com.cloudmeadow.game.core;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Random;
 
 import static com.cloudmeadow.game.core.Round.UNIT;
 
-/** The motif is the playable surface, not a score field sampled on every floor.
- * Rows are centred independently. @ marks a deep column, # a normal column, and
+/** The motif defines the outline below the broad opening and the depth of each region.
+ * Rows are centred independently. @ marks a deep region, # a normal region, and
  * + a shallow ledge. A dot is empty. A slash moves down one tile. */
 final class Layouts {
     private static final class Motif {
         final String name;
         final String[] rows;
-        final boolean upright;
+        final boolean upright, aligned;
         Motif(String name, String plan) {
             this.name = name;
             upright = plan.startsWith("!");
             rows = (upright ? plan.substring(1) : plan).split("/");
+            // Centred rows of odd and even lengths are half a tile apart.
+            // Only when all align can we also lay the opening in columns.
+            int parities = 0;
+            for (String row : rows) if (!row.equals(".")) parities |= 1 << (row.length() & 1);
+            aligned = parities != 3;
         }
     }
 
@@ -85,11 +91,20 @@ final class Layouts {
         return names;
     }
 
-    private static final class Column {
+    // Coordinates in the main field are half-tile steps. A brick occupies a
+    // two-by-two square. Convert to actual board units only when placing it.
+    private static final int HALF = UNIT / 2;
+    private static final int REACH = 6;
+    private static final Comparator<Cell> PRIORITY = (a, b) -> Integer.compare(b.priority, a.priority);
+
+    private static final class Cell {
         final int x, y, weight;
-        int height = 1;
-        Column(int x, int y, int weight) {
-            this.x = x; this.y = y; this.weight = weight;
+        int priority;
+
+        Cell(int x, int y, int weight) {
+            this.x = x;
+            this.y = y;
+            this.weight = weight;
         }
     }
 
@@ -99,126 +114,213 @@ final class Layouts {
         Motif motif = MOTIFS[pattern];
         int piles = 2 + rng.nextInt(3);
         int sideCount = 38 + rng.nextInt(16);
-        List<Column> surface = new ArrayList<>();
+        boolean columns = motif.aligned && rng.nextBoolean();
+        List<Cell> core = new ArrayList<>();
         int slopeX = rng.nextInt(5) - 2, slopeY = rng.nextInt(5) - 2;
         for (int r = 0; r < motif.rows.length; r++) {
             String row = motif.rows[r];
             for (int c = 0; c < row.length(); c++) {
                 char cell = row.charAt(c);
                 if (cell == '.') continue;
-                int x = (2 * c + 1 - row.length()) * UNIT / 2;
-                int y = (2 * r + 1 - motif.rows.length) * UNIT / 2;
+                int x = 2 * c + 1 - row.length();
+                int y = 2 * r + 1 - motif.rows.length;
                 int weight = cell == '+' ? 18 + rng.nextInt(18)
-                        : (cell == '@' ? 192 : 63) + (x * slopeX + y * slopeY) / 12 + rng.nextInt(32);
-                surface.add(new Column(x, y, weight));
+                        : (cell == '@' ? 192 : 63) + x * slopeX + y * slopeY + rng.nextInt(32);
+                core.add(columns ? new Cell(y, x, weight) : new Cell(x, y, weight));
             }
         }
 
-        List<Column> steps = terrace(surface, rng);
-        List<Column> columns = new ArrayList<>(surface);
-        columns.addAll(steps);
-        // Divide the exact budget among the towers, stepped regions and shallow edges.
-        int mainCount = Deal.TOTAL - sideCount;
-        for (int i = columns.size(); i < mainCount; i++) {
-            Column best = columns.get(0);
-            for (Column c : columns)
-                if (c.weight * best.height > best.weight * c.height) best = c;
-            best.height++;
+        // The shape is the destination. Bridge outwards from it to a continuous
+        // opening, keeping every other course on the same half-tile lattice.
+        List<Cell> surface = fillSurface(core, rng);
+        List<Cell> second = bridges(surface);
+        crossSeams(surface, second, rng);
+        List<Cell> shoulders = shoulders(surface, core, rng);
+        List<Cell> inner = bridges(core);
+        List<List<Cell>> floors = new ArrayList<>();
+        floors.add(surface);
+        floors.add(second);
+        floors.add(shoulders);
+        floors.add(inner);
+        floors.add(core);
+
+        // Deep layers cannot widen the shape again.
+        List<Cell> footprint = footprint(core, inner);
+        int budget = Deal.TOTAL - sideCount;
+        for (List<Cell> floor : floors) budget -= floor.size();
+        int breadth = (core.size() + inner.size()) / 2;
+        for (int left = budget; left > 0; ) {
+            int width = Math.max(5, (int) Math.round(breadth * Math.sqrt((double) left / budget)));
+            List<Cell> floor = course(floors, footprint, Math.min(left, width), rng);
+            floors.add(floor);
+            left -= floor.size();
         }
 
-        // The two footprints interleave. Aligned runs hide their own successors,
-        // while a landing can bridge several different columns on the next floor.
-        List<List<Column>> floors = new ArrayList<>();
-        int left = mainCount - stack(floors, surface, 1);
-        while (left > 0) {
-            left -= stack(floors, steps, 3 + rng.nextInt(3));
-            left -= stack(floors, surface, 4 + rng.nextInt(3));
-        }
-        boolean transpose = !motif.upright && rng.nextBoolean();
+        boolean transpose = columns ^ (!motif.upright && rng.nextBoolean());
         int mirrorX = rng.nextBoolean() ? 1 : -1;
         int mirrorY = motif.upright || rng.nextBoolean() ? 1 : -1;
         List<Round.Place> result = new ArrayList<>(Deal.TOTAL);
         for (int level = floors.size() - 1; level >= 0; level--) {
-            for (Column c : floors.get(level))
-                result.add(new Round.Place((transpose ? c.y : c.x) * mirrorX, (transpose ? c.x : c.y) * mirrorY,
-                        floors.size() - 1 - level, 0));
+            for (Cell c : floors.get(level))
+                result.add(new Round.Place((transpose ? c.y : c.x) * mirrorX * HALF,
+                        (transpose ? c.x : c.y) * mirrorY * HALF, floors.size() - 1 - level, 0));
         }
         fans(result, rng, piles, sideCount);
         return centred(result);
     }
 
-    // A narrow step shows the rim. A wider step fits only under a complete seam.
-    private static final int RIM = UNIT / 12;
-
-    private static List<Column> terrace(List<Column> surface, Random rng) {
-        int half = UNIT / 2, reach = 3 * UNIT;
-        List<Column> seams = new ArrayList<>();
-        for (int y = -reach; y <= reach; y += half) {
-            for (int x = -reach; x <= reach; x += half) {
-                int area = 0, count = 0, weight = 0;
-                for (Column top : surface) {
-                    int w = UNIT - Math.abs(x - top.x), h = UNIT - Math.abs(y - top.y);
-                    if (w <= 0 || h <= 0) continue;
-                    area += w * h;
-                    weight += w * h * top.weight;
-                    count++;
-                }
-                // The surface cards are disjoint. Their intersections exactly
-                // partition the lower face at a two-, three- or four-way seam.
-                if (count > 1 && area == UNIT * UNIT)
-                    seams.add(new Column(x, y, weight / area));
-            }
-        }
-
-        List<Column> steps = new ArrayList<>();
-        Collections.shuffle(seams, rng);
-        int limit = 2 + rng.nextInt(surface.size() / 2);
-        for (Column seam : seams) {
-            if (fits(steps, seam.x, seam.y)) steps.add(seam);
-            if (steps.size() == limit) break;
-        }
-
-        // Outside a seam, follow the contour of the top layer rather than
-        // extending it by half a tile. Neighbouring rows can step independently.
-        int direction = rng.nextInt(4), mode = rng.nextInt(4);
-        List<Column> anchors = new ArrayList<>(surface);
-        Collections.shuffle(anchors, rng);
-        for (Column top : anchors) {
-            int start = direction;
-            if (mode == 1 && top.y < 0) start += 2;
-            if (mode == 2 && top.x < 0) start += 2;
-            if (mode == 3) start += rng.nextInt(4);
-            for (int i = 0; i < 4; i++) {
-                int side = (start + i) % 4;
-                int x = top.x + (side == 0 ? RIM : side == 2 ? -RIM : 0);
-                int y = top.y + (side == 1 ? RIM : side == 3 ? -RIM : 0);
-                if (!fits(steps, x, y)) continue;
-                steps.add(new Column(x, y, top.weight * 2 / 3));
+    // Extend each row around the core on its own grid. Isolated openings reveal
+    // two halves of the next row, never empty ground between islands of tiles.
+    private static List<Cell> fillSurface(List<Cell> core, Random rng) {
+        int end = (core.get(0).y & 1) == 0 ? REACH : REACH - 1;
+        List<Cell> surface = new ArrayList<>(core);
+        List<Cell> extra = new ArrayList<>();
+        for (int y = -end; y <= end; y += 2) {
+            int right = REACH - rng.nextInt(2);
+            for (Cell c : core) if (c.y == y) {
+                right = REACH - (c.x & 1);
                 break;
             }
+            for (int x = -right; x <= right; x += 2) {
+                if (contains(core, x, y)) continue;
+                Cell c = new Cell(x, y, 1);
+                c.priority = rng.nextInt(100);
+                if (Math.abs(y) == end && Math.abs(x) == right) c.priority += 60;
+                else if (Math.abs(x) == right) c.priority -= 20;
+                extra.add(c);
+            }
         }
-        return steps;
+        int missing = core.size() + extra.size() - (5 * (end + 1) + rng.nextInt(4));
+        Collections.sort(extra, PRIORITY);
+        List<Cell> gaps = new ArrayList<>();
+        for (Cell c : extra) {
+            boolean clear = gaps.size() < missing;
+            for (Cell gap : gaps) if (Math.abs(c.x - gap.x) + Math.abs(c.y - gap.y) <= 3)
+                clear = false;
+            if (clear) gaps.add(c);
+            else surface.add(c);
+        }
+        return surface;
     }
 
-    private static boolean fits(List<Column> placed, int x, int y) {
-        for (Column p : placed)
-            if (Math.abs(p.x - x) < UNIT && Math.abs(p.y - y) < UNIT) return false;
+    // A bridge sits half a tile to the left or right. Neighbours share the
+    // same bridge, and an isolated single-tile gap is filled from both sides.
+    private static List<Cell> bridges(List<Cell> row) {
+        List<Cell> result = new ArrayList<>();
+        for (Cell c : row) for (int x = c.x - 1; x <= c.x + 1; x += 2) {
+            if (Math.abs(x) <= REACH && !contains(result, x, c.y))
+                result.add(new Cell(x, c.y, c.weight));
+        }
+        return result;
+    }
+
+    // Two hidden parallel bridges under a filled 2x2 patch can instead form
+    // a single four-way junction. Keep the outer bridges to support the rim.
+    private static void crossSeams(List<Cell> surface, List<Cell> second, Random rng) {
+        List<Cell> joins = new ArrayList<>();
+        for (Cell tile : surface) {
+            int x = tile.x, y = tile.y;
+            if (Math.abs(x + 1) >= REACH - 1 || !contains(surface, x + 2, y)) continue;
+            if (contains(surface, x, y + 2) && contains(surface, x + 2, y + 2))
+                joins.add(new Cell(x + 1, y + 1, 1));
+        }
+        Collections.shuffle(joins, rng);
+        int left = 1 + rng.nextInt(4);
+        for (Cell join : joins) {
+            Cell a = find(second, join.x, join.y - 1), b = find(second, join.x, join.y + 1);
+            if (a == null || b == null) continue;
+            second.remove(a);
+            second.remove(b);
+            second.add(join);
+            if (--left == 0) break;
+        }
+    }
+
+    private static List<Cell> shoulders(List<Cell> surface, List<Cell> core, Random rng) {
+        List<Cell> extra = new ArrayList<>();
+        for (Cell c : surface) {
+            if (contains(core, c.x, c.y)) continue;
+            int distance = Integer.MAX_VALUE;
+            for (Cell near : core) distance = Math.min(distance, Math.abs(c.x - near.x) + Math.abs(c.y - near.y));
+            c.priority = rng.nextInt(5) - 2 * distance;
+            extra.add(c);
+        }
+        Collections.sort(extra, PRIORITY);
+        List<Cell> middle = new ArrayList<>(core);
+        middle.addAll(extra.subList(0, (extra.size() + 1) / 2));
+        return middle;
+    }
+
+    // Each entry represents one quarter of a face, carrying the local depth
+    // preference. A legal inner position has all four quarters inside the roof.
+    private static List<Cell> footprint(List<Cell> surface, List<Cell> second) {
+        int[][] roof = new int[2 * REACH + 2][2 * REACH + 2];
+        for (Cell c : second) mark(roof, c);
+        for (Cell c : surface) mark(roof, c);
+        List<Cell> cells = new ArrayList<>();
+        for (int y = 0; y <= 2 * REACH; y++) for (int x = 0; x <= 2 * REACH; x++) {
+            int a = roof[y][x], b = roof[y][x + 1], c = roof[y + 1][x], d = roof[y + 1][x + 1];
+            if (a > 0 && b > 0 && c > 0 && d > 0)
+                cells.add(new Cell(x - REACH, y - REACH, (a + b + c + d) / 4));
+        }
+        return cells;
+    }
+
+    private static void mark(int[][] roof, Cell cell) {
+        int x = cell.x + REACH, y = cell.y + REACH;
+        roof[y][x] = roof[y][x + 1] = roof[y + 1][x] = roof[y + 1][x + 1] = cell.weight;
+    }
+
+    private static boolean contains(List<Cell> floor, int x, int y) {
+        return find(floor, x, y) != null;
+    }
+
+    private static Cell find(List<Cell> floor, int x, int y) {
+        for (Cell c : floor) if (c.x == x && c.y == y) return c;
+        return null;
+    }
+
+    private static boolean fits(List<Cell> floor, Cell cell) {
+        for (Cell c : floor)
+            if (Math.abs(c.x - cell.x) < 2 && Math.abs(c.y - cell.y) < 2) return false;
         return true;
     }
 
-    private static int stack(List<List<Column>> floors, List<Column> columns, int run) {
-        int used = 0;
-        for (int i = 0; i < run; i++) {
-            List<Column> floor = new ArrayList<>();
-            for (Column c : columns) if (c.height > 0) {
-                floor.add(c);
-                c.height--;
+    // Grow each course from real contacts with the one immediately above it.
+    // A returning course can line up with the one two levels above.
+    private static List<Cell> course(List<List<Cell>> floors, List<Cell> footprint, int limit, Random rng) {
+        int level = floors.size();
+        List<Cell> upper = floors.get(level - 1);
+        int direction = rng.nextInt(4);
+        int returnBias = rng.nextBoolean() ? 85 : -110;
+        List<Cell> choices = new ArrayList<>();
+        for (Cell site : footprint) {
+            int x = site.x, y = site.y;
+            int quarters = 0;
+            boolean alongRow = false, alongColumn = false;
+            for (Cell u : upper) {
+                int dx = Math.abs(x - u.x), dy = Math.abs(y - u.y);
+                if (dx >= 2 || dy >= 2) continue;
+                if (dx == 0 && dy == 0) { quarters = 0; break; }
+                quarters += (2 - dx) * (2 - dy);
+                alongRow |= dy == 0;
+                alongColumn |= dx == 0;
             }
-            if (floor.isEmpty()) break;
-            used += floor.size();
-            floors.add(floor);
+            if (quarters < 2) continue;
+            boolean along = direction == 0 ? alongRow : direction == 1 ? alongColumn
+                    : direction == 2 ? !alongRow && !alongColumn : (y < 0 ? alongRow : alongColumn);
+            int repeat = contains(floors.get(level - 2), x, y) ? returnBias : 0;
+            site.priority = repeat + site.weight + 12 * quarters + (along ? 44 : 0) + rng.nextInt(45);
+            choices.add(site);
         }
-        return used;
+        Collections.sort(choices, PRIORITY);
+        List<Cell> floor = new ArrayList<>();
+        for (Cell c : choices) {
+            if (floor.size() == limit) break;
+            if (fits(floor, c)) floor.add(c);
+        }
+        if (floor.isEmpty()) throw new IllegalStateException("No supporting tile");
+        return floor;
     }
 
     private static final class Bounds {
@@ -247,13 +349,16 @@ final class Layouts {
         List<Fan> fans = new ArrayList<>();
         // Use vacant corners only if the entire moving fan will fit.
         int mx = (b.left + b.right) / 2, my = (b.top + b.bottom) / 2;
-        for (int x = mx - 72; x <= mx + 72; x += 144) {
+        for (int x = mx - 68; x <= mx + 68; x += 136) {
             for (int y = my - 72; y <= my + 72; y += 144) {
+                boolean vertical = rng.nextBoolean();
+                int spread = 14;
                 boolean clear = true;
-                for (Round.Place p : places) if (Math.abs(p.x - x) < 32 && Math.abs(p.y - y) < 32) {
+                for (Round.Place p : places) if (Math.abs(p.x - x) < UNIT + (vertical ? 0 : spread)
+                        && Math.abs(p.y - y) < UNIT + (vertical ? spread : 0)) {
                     clear = false; break;
                 }
-                if (clear) fans.add(new Fan(x, y, rng.nextBoolean(), 4 + rng.nextInt(3)));
+                if (clear) fans.add(new Fan(x, y, vertical, spread));
             }
         }
         if (fans.size() >= count && rng.nextInt(3) == 0) {
@@ -277,11 +382,10 @@ final class Layouts {
             if (i + 1 < count) n += rng.nextInt(5) - 2;
             cards -= n;
             int direction = rng.nextBoolean() ? 1 : -1;
-            // Cap each step even in a short fan. Neighbouring cards always
-            // overlap by at least 11/12, whatever the space left around the board.
-            int ticks = Math.min(2 * f.spread / RIM, n - 1);
+            // Distribute the spread in one- or two-unit steps, including long fans.
+            int span = Math.min(2 * f.spread, 2 * (n - 1));
             for (int layer = 0; layer < n; layer++) {
-                int d = direction * (RIM * (ticks * layer / (n - 1)) - RIM * ticks / 2);
+                int d = direction * (span * layer / (n - 1) - span / 2);
                 places.add(new Round.Place(f.x + (f.vertical ? 0 : d), f.y + (f.vertical ? d : 0), layer, i + 1));
             }
         }
@@ -291,11 +395,11 @@ final class Layouts {
         int edge = vertical ? (side < 0 ? b.left : b.right) : (side < 0 ? b.top : b.bottom);
         edge += side * (UNIT + 6);
         int middle = vertical ? (b.top + b.bottom) / 2 : (b.left + b.right) / 2;
-        int spacing = n == 4 ? 40 : n == 3 ? 48 + rng.nextInt(13) : 60 + rng.nextInt(61);
+        int spacing = n == 4 ? 44 : n == 3 ? 48 + rng.nextInt(13) : 60 + rng.nextInt(61);
         if (n == 1) middle += (rng.nextInt(3) - 1) * 45;
         // Longer fans use the spare space of a one- or two-pile bank.
-        int room = Math.min(16, (spacing - UNIT - 2) / 2);
-        int spread = room - rng.nextInt(3);
+        int room = Math.min(16, (spacing - UNIT - 4) / 2);
+        int spread = n >= 3 ? room : room - rng.nextInt(3);
         for (int i = 0; i < n; i++) {
             int pos = middle + (2 * i - n + 1) * spacing / 2;
             fans.add(vertical ? new Fan(edge, pos, true, spread) : new Fan(pos, edge, false, spread));

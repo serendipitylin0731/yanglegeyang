@@ -36,7 +36,12 @@ public final class GameChecks {
                 if (overlapX > 0 && overlapY > 0) {
                     check(p.pile == q.pile, "independent piles overlap");
                     check(p.layer != q.layer, "same layer overlap");
-                    check(overlapX >= 2 && overlapY >= 2, "invisible sliver of overlap");
+                    if (Math.abs(p.layer - q.layer) == 1)
+                        check(p.x != q.x || p.y != q.y, "adjacent layers coincide");
+                    if (p.pile == 0) {
+                        int half = Round.UNIT / 2;
+                        check(overlapX % half == 0 && overlapY % half == 0, "not on half-grid");
+                    }
                     if (q.layer > p.layer) {
                         check(j > i, "bad paint order");
                         higher++;
@@ -56,11 +61,56 @@ public final class GameChecks {
         return w * h;
     }
 
+    // Rasterize the main field in quarters of a tile, counting each covered
+    // square only once, regardless of how many layers share it.
+    private static double checkOutline(Round board, int size, int depth) {
+        int left = Integer.MAX_VALUE, top = left, right = Integer.MIN_VALUE, bottom = right;
+        for (int id = 0; id < size; id++) {
+            Round.Place p = board.place(id);
+            left = Math.min(left, p.x);
+            right = Math.max(right, p.x);
+            top = Math.min(top, p.y);
+            bottom = Math.max(bottom, p.y);
+        }
+        int step = Round.UNIT / 2;
+        int width = (right - left) / step + 2, height = (bottom - top) / step + 2;
+        check(width >= 12 && height >= 12, "narrow opening");
+        int[] quarters = new int[width * height];
+        for (int id = 0; id < size; id++) {
+            Round.Place p = board.place(id);
+            check((p.x - left) % step == 0 && (p.y - top) % step == 0, "off-grid position");
+            int start = (p.y - top) / step * width + (p.x - left) / step;
+            int level = depth - 1 - p.layer;
+            int band = level < 2 ? 1 : level == 2 ? 2 : level < 5 ? 4 : 8;
+            quarters[start] |= band;
+            quarters[start + 1] |= band;
+            quarters[start + width] |= band;
+            quarters[start + width + 1] |= band;
+        }
+        int opening = 0, middle = 0, core = 0;
+        for (int i = 0; i < quarters.length; i++) {
+            int bands = quarters[i];
+            int x = i % width, y = i / width;
+            if (x >= 2 && x < width - 2 && y >= 2 && y < height - 2)
+                check((bands & 1) != 0, "empty space inside opening");
+            check(bands == 0 || (bands & 1) != 0, "lower layers extend past opening");
+            check((bands & 8) == 0 || (bands & 4) != 0, "base outgrows named shape");
+            if ((bands & 1) != 0) opening++;
+            if ((bands & (2 | 4)) != 0) middle++;
+            if ((bands & 4) != 0) core++;
+        }
+        check(opening * 5 >= quarters.length * 4, "sparse opening");
+        check(core <= middle && middle < opening, "outline did not narrow");
+        return (double) opening / quarters.length;
+    }
+
     private static void proveDeals(int trials) {
         int prev = -1, moves = 0;
         long unused = Deal.ALL;
         int openSum = 0, peak = 0;
-        long area = 0, capacity = 0, secondArea = 0, secondCapacity = 0;
+        long returns = 0, deep = 0, secondArea = 0, secondCapacity = 0;
+        int exposedEdges = 0, fourWay = 0;
+        double fill = 0;
         int faceSize = Round.UNIT * Round.UNIT;
         int[] countByFans = new int[5];
         int minDepth = 1000, maxDepth = 0;
@@ -96,26 +146,42 @@ public final class GameChecks {
             }
             check(kinds == 15, "wrong number of faces");
             for (int face : pool) check(totals[face] == 18, "wrong copy count");
-            check(coreOpen >= 12 && coreOpen <= 23, "surface size");
-            int seams = 0;
-            // Top faces have disjoint interiors. Adding their intersections
-            // measures the real area covered, independently of the renderer.
+            check(coreOpen >= 30 && coreOpen <= 40, "surface size");
+            fill += checkOutline(b, piles[0], depth);
+            int seams = 0, edges = 0, back = 0;
             int firstTop = piles[0] - coreOpen;
+            int firstSecond = firstTop;
+            while (firstSecond > 0 && b.place(firstSecond - 1).layer == depth - 2) firstSecond--;
             for (int id = 0; id < firstTop; id++) {
                 Round.Place place = b.place(id);
                 int covered = 0;
-                for (int j = firstTop; j < piles[0]; j++) covered += overlap(place, b.place(j));
-                check(covered * 12 >= faceSize * 11 && covered <= faceSize, "lower tile too far out");
-                area += covered;
-                capacity += faceSize;
-                if (place.layer != depth - 2) continue;
+                // Tiles within a layer are disjoint. Sum only the intersections
+                // from the next layer up, even when higher layers also overlap.
+                for (int j = id + 1; j < piles[0]; j++) {
+                    Round.Place q = b.place(j);
+                    int gap = q.layer - place.layer;
+                    if (gap > 2) break;
+                    if (gap == 1) covered += overlap(place, q);
+                    if (gap == 2 && q.x == place.x && q.y == place.y) back++;
+                }
+                check(covered * 2 >= faceSize && covered <= faceSize, "too little overlap with adjacent layer");
+                if (id < firstSecond) {
+                    deep++;
+                    continue;
+                }
                 int covers = b.covers(id);
                 check(covers >= 1 && covers <= 4, "uncovered or overloaded second layer");
                 if (covers > 1 && covered == faceSize) seams++;
+                if (covered < faceSize) edges++;
+                if (covers == 4) fourWay++;
                 secondArea += covered;
                 secondCapacity += faceSize;
             }
             check(seams > 0, "no fully supported seam");
+            check(edges >= 4, "no visible steps at opening");
+            check(back > 0, "no return to a position after an intervening layer");
+            exposedEdges += edges;
+            returns += back;
             check(piledOpen >= 2 && piledOpen <= 4, "fan count");
             for (int f = 1; f < piles.length; f++)
                 check(f <= piledOpen ? piles[f] >= 6 : piles[f] == 0, "missing fan");
@@ -138,10 +204,13 @@ public final class GameChecks {
         check(countByFans[2] > 0 && countByFans[3] > 0 && countByFans[4] > 0, "missing fan arrangement");
         System.out.println("Solved " + trials + " dealt games without props, " + moves + " moves. "
                 + matchedInLastSlot + " last-slot clears. Peak tray " + peak);
-        System.out.println("Average open cards " + (openSum * 10 / trials) / 10.0);
-        System.out.println("Main depth " + minDepth + ".." + maxDepth + ", coverage at deal "
-                + (1000L * area / capacity / 10.0) + "%, second layer "
-                + (1000L * secondArea / secondCapacity / 10.0) + "%, by fan count " + Arrays.toString(countByFans));
+        check(fourWay > 0, "missing four-way crossing");
+        System.out.println("Average open cards " + (openSum * 10 / trials) / 10.0 + ", opening footprint "
+                + Math.round(fill * 1000 / trials) / 10.0 + "%, four-way crossings " + fourWay);
+        System.out.println("Main depth " + minDepth + ".." + maxDepth + ", second layer covered "
+                + (1000L * secondArea / secondCapacity / 10.0) + "%, average partial faces "
+                + (exposedEdges * 10 / trials) / 10.0 + ", return after one intervening layer "
+                + (1000L * returns / deep / 10.0) + "%, by fan count " + Arrays.toString(countByFans));
     }
 
     private static Player restore(Player p, int skins) throws IOException {
@@ -151,11 +220,12 @@ public final class GameChecks {
         return copy;
     }
 
-    // Encode only the playable outline, ignoring tower height, fan position and translation.
+    // The named outline lies under four upper layers. Ignore depth, fan position and translation.
     private static String outline(Round b, int symmetry) {
         int[] points = new int[b.total()];
-        int count = 0;
-        for (int i = 0; i < b.total(); i++) if (b.exposed(i) && b.place(i).pile == 0) {
+        int count = 0, top = 0;
+        for (int i = 0; i < b.total(); i++) if (b.place(i).pile == 0) top = Math.max(top, b.place(i).layer);
+        for (int i = 0; i < b.total(); i++) if (b.place(i).layer == top - 4 && b.place(i).pile == 0) {
             Round.Place p = b.place(i);
             int x = (symmetry & 1) == 0 ? p.x : -p.x, y = (symmetry & 2) == 0 ? p.y : -p.y;
             points[count++] = (symmetry & 4) == 0 ? x * 512 + y : y * 512 + x;

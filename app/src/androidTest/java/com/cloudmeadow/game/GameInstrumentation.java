@@ -686,6 +686,9 @@ public final class GameInstrumentation extends Instrumentation {
             onUi(() -> {
                 for (int i = 0; i < 135; i++) check(player.pick(path.get(i)), "halfway move");
                 checkSurface();
+            });
+            snapshot("halfway-" + r.pattern);
+            onUi(() -> {
                 check(r.use(Round.UNDO), "undo reveal");
                 checkSurface();
                 check(r.use(Round.SHUFFLE), "shuffle halfway");
