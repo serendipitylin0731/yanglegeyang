@@ -110,7 +110,7 @@ final class Layouts {
 
     private Layouts() {}
 
-    static Round.Place[] build(Random rng, int pattern) {
+    static Round.Place[] build(Random rng, int pattern, boolean sidePiles) {
         Motif motif = MOTIFS[pattern];
         int piles = 2 + rng.nextInt(3);
         int sideCount = 38 + rng.nextInt(16);
@@ -165,7 +165,7 @@ final class Layouts {
                 result.add(new Round.Place((transpose ? c.y : c.x) * mirrorX * HALF,
                         (transpose ? c.x : c.y) * mirrorY * HALF, floors.size() - 1 - level, 0));
         }
-        fans(result, rng, piles, sideCount);
+        fans(result, rng, piles, sideCount, sidePiles);
         return centred(result);
     }
 
@@ -344,7 +344,7 @@ final class Layouts {
         }
     }
 
-    private static void fans(List<Round.Place> places, Random rng, int count, int cards) {
+    private static void fans(List<Round.Place> places, Random rng, int count, int cards, boolean sidePiles) {
         Bounds b = new Bounds(places);
         List<Fan> fans = new ArrayList<>();
         // Use vacant corners only if the entire moving fan will fit.
@@ -378,6 +378,14 @@ final class Layouts {
         }
         for (int i = 0; i < count; i++) {
             Fan f = fans.get(i);
+            if (sidePiles) {
+                // Rotate and translate whole piles without spending another
+                // random draw or changing the overlaps within each pile.
+                boolean left = (i % 2 == 0) == (fans.get(0).y <= my);
+                int x = left ? b.left - UNIT - 4 : b.right + UNIT + 4;
+                int y = my + (i >= 2 ? 36 : i + 2 < count ? -36 : 0);
+                f = new Fan(x, y, true, f.spread);
+            }
             int n = cards / (count - i);
             if (i + 1 < count) n += rng.nextInt(5) - 2;
             cards -= n;

@@ -348,8 +348,12 @@ final class MeadowView extends View {
         show(Page.PRIZE);
     }
 
+    // Short screens have spare width beside the square field. Choose the pile
+    // positions once at deal time so resuming or resizing never moves them.
+    boolean sidePiles() { return h < 675; }
+
     void start() {
-        if (!p.start()) { show(Page.PRIZE); return; }
+        if (!p.start(sidePiles())) { show(Page.PRIZE); return; }
         chosen = -1;
         board.newRound();
         checkpoint();

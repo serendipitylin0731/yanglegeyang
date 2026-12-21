@@ -655,6 +655,7 @@ public final class GameInstrumentation extends Instrumentation {
             MeadowView.Target t = game.find("tile-" + id);
             check((t != null) == r.exposed(id), "hidden or missing target in " + r.pattern);
             if (t == null) continue;
+            if (game.sidePiles()) check(t.area.width() >= 38, "small tile on short screen");
             check(t.area.left > 0 && t.area.right < Ink.WIDTH && t.area.top > 86
                     && t.area.bottom < game.board.messageY() - 22, "outside play area " + r.pattern);
         }
@@ -672,7 +673,7 @@ public final class GameInstrumentation extends Instrumentation {
         // The previous phases may have stopped partway through a cycle.
         for (int attempt = 0; unique < seen.length && attempt < 2 * seen.length; attempt++) {
             onUi(() -> {
-                check(player.start(), "start surface");
+                check(player.start(game.sidePiles()), "start surface");
                 game.board.newRound();
                 game.show(GAME);
                 checkSurface();

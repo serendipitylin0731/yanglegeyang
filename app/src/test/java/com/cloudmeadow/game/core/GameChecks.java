@@ -122,7 +122,8 @@ public final class GameChecks {
             if (unused == 0) unused = Deal.ALL;
             int pattern = Deal.choose(RANDOM, unused, prev);
             unused &= ~(1L << pattern);
-            Round b = Deal.build(RANDOM.nextLong(), pool, pattern, path);
+            boolean sidePiles = (i & 1) == 1;
+            Round b = Deal.build(RANDOM.nextLong(), pool, pattern, path, sidePiles);
             check(prev != b.pattern, "repeated pattern");
             prev = b.pattern;
             check(b.total() == 270 && path.size() == 270, "size");
@@ -132,7 +133,8 @@ public final class GameChecks {
                 totals[b.face(id)]++;
                 Round.Place place = b.place(id);
                 piles[place.pile]++;
-                check(Math.abs(place.x) <= 84 && Math.abs(place.y) <= 96, "outside board bounds");
+                check(Math.abs(place.x) <= (sidePiles ? 100 : 84)
+                        && Math.abs(place.y) <= (sidePiles ? 72 : 96), "outside board bounds");
                 if (place.pile == 0) {
                     if (b.exposed(id)) coreOpen++;
                     depth = Math.max(depth, place.layer + 1);
@@ -218,6 +220,27 @@ public final class GameChecks {
         Player copy = Player.decode(bytes, skins, 128);
         check(Arrays.equals(bytes, copy.encode()), "save not lossless");
         return copy;
+    }
+
+    private static void checkSidePiles() throws IOException {
+        Player player = new Player(5, 128, new Random(113));
+        for (int i = 0; i < Deal.PATTERNS.length; i++) {
+            check(player.start(true), "short-screen deal");
+            Round wide = restore(player, 5).active();
+            Round normal = Deal.build(wide.seed, player.pool(), wide.pattern, null);
+            check(Arrays.equals(wide.faces, normal.faces), "screen size changed faces");
+            boolean left = false, right = false;
+            for (int id = 0; id < wide.total(); id++) {
+                Round.Place q = wide.place(id);
+                check(Arrays.equals(wide.below[id], normal.below[id]), "screen changed support graph");
+                if (q.pile == 0) continue;
+                left |= q.x < 0;
+                right |= q.x > 0;
+                check(Math.abs(q.x) >= 88, "pile inside main field");
+            }
+            check(left && right, "piles must use both sides");
+        }
+        System.out.println("Short screens retain all faces and dependencies across save and resume.");
     }
 
     // The named outline lies under four upper layers. Ignore depth, fan position and translation.
@@ -538,6 +561,7 @@ public final class GameChecks {
 
     public static void main(String[] args) throws Exception {
         proveDeals(args.length == 0 ? 3000 : Integer.parseInt(args[0]));
+        checkSidePiles();
         checkPatternHistory();
         LegacyChecks.run();
         checkSetsAndSaves();

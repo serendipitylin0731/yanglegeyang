@@ -40,9 +40,13 @@ public final class Deal {
     // A seed and motif suffice to replay the construction in tests. The removal
     // order itself is never stored in a profile or consulted during play.
     static Round build(long seed, int[] tiles, int pattern, List<Integer> witness) {
+        return build(seed, tiles, pattern, witness, false);
+    }
+
+    static Round build(long seed, int[] tiles, int pattern, List<Integer> witness, boolean sidePiles) {
         TileSet.validate(tiles);
         Random random = new Random(seed);
-        Round board = new Round(Layouts.build(random, pattern), pattern, seed);
+        Round board = new Round(Layouts.build(random, pattern, sidePiles), pattern, seed);
         int[] order = removalOrder(board, random);
         List<Integer> groups = new ArrayList<>(TOTAL / 3);
         for (int face : tiles)
