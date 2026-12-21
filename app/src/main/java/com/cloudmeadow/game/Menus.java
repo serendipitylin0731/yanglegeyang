@@ -1,6 +1,5 @@
 package com.cloudmeadow.game;
 
-import com.cloudmeadow.game.core.Deal;
 import com.cloudmeadow.game.core.Player;
 
 import static com.cloudmeadow.game.Ink.*;
@@ -20,6 +19,7 @@ final class Menus {
             case HELP: help(); break;
             case REDEAL: redeal(); break;
             case IMPORT: materials(); break;
+            case LEAVE_EDITOR: leaveEditor(); break;
             default: break;
         }
     }
@@ -48,27 +48,22 @@ final class Menus {
 
     private void settings() {
         boolean game = v.page == GAME;
-        float top = panel(game ? "暂停一下" : "牧场设置", 540);
-        u.box(CX, top + 155, 312, 154, 19, 0xffffefcb);
-        u.strong("新牌局难度", CX, top + 100, 17, BROWN);
-        for (int i = 0; i < Deal.MODES.length; i++) {
-            final int index = i;
-            v.chip("mode-" + i, Deal.MODES[i], CX + (i-1) * 98, top + 143, 89, 40,
-                    p.mode == i ? 2 : 0, () -> { p.mode = index; v.save(); });
-        }
-        u.strong(Deal.tiles(p.mode, p.level()) + " 张牌    ·    最多 " + Deal.kinds(p.mode, p.level()) + " 种", CX, top + 190, 15, PINE);
-        String hint = p.active() != null ? "当前牌局保持原难度" : p.mode == 1 ? "随关卡增加牌量和种类" : "每一关的牌量固定";
-        u.text(hint, CX, top+213, 13, MUTED);
-        toggle("sound", "游戏音效", top + 266, p.sound, () -> {
+        float top = panel(game ? "暂停一下" : "牧场设置", 467);
+        u.box(CX, top + 185, 308, 222, 18, 0xfffff1d0);
+        toggle("music", "背景音乐", top + 106, p.music, () -> {
+            p.music = !p.music;
+            v.host.sounds.updateMusic();
+        });
+        toggle("sound", "游戏音效", top + 158, p.sound, () -> {
             p.sound = !p.sound;
             if (p.sound) v.sound(Sounds.MATCH);
         });
-        toggle("haptics", "触感反馈", top + 314, p.haptics, () -> p.haptics = !p.haptics);
-        toggle("motion", "简化动效", top + 362, p.reducedMotion, () -> p.reducedMotion = !p.reducedMotion);
-        v.chip("help", "玩法说明", CX - 74, top + 420, 135, 42, 0, () -> v.popup(HELP));
-        if (game) v.chip("restart", "换一局", CX + 74, top + 420, 135, 42, 0, () -> v.popup(REDEAL));
-        else v.chip("import", "素材管理", CX + 74, top + 420, 135, 42, 0, () -> v.popup(IMPORT));
-        v.button("resume", game ? "继续游戏" : "完成", CX, top + 483, 229, 48, v::closePopup);
+        toggle("haptics", "触感反馈", top + 210, p.haptics, () -> p.haptics = !p.haptics);
+        toggle("motion", "简化动效", top + 262, p.reducedMotion, () -> p.reducedMotion = !p.reducedMotion);
+        v.chip("help", "玩法说明", CX - 76, top + 338, 138, 43, 0, () -> v.popup(HELP));
+        if (game) v.chip("restart", "新开一局", CX + 76, top + 338, 138, 43, 0, () -> v.popup(REDEAL));
+        else v.chip("import", "素材管理", CX + 76, top + 338, 138, 43, 0, () -> v.popup(IMPORT));
+        v.button("resume", game ? "继续挑战" : "完成", CX, top + 405, 229, 49, v::closePopup);
     }
 
     private void help() {
@@ -88,17 +83,25 @@ final class Menus {
         }
         u.strong("每种道具每局各 1 次", CX, top + 382, 14, PINE);
         u.text("清空所有砖块，从三只羊里选一只加入羊群", CX, top + 435, 14, BROWN);
-        u.text("换一局就有新牌阵，随时都能玩", CX, top + 459, 14, MUTED);
+        u.text("每局自动保存，回到牧场可以继续挑战", CX, top + 459, 14, MUTED);
         v.button("ok", "知道了", CX, top + 503, 207, 47, v::closePopup);
     }
 
     private void redeal() {
-        float top = panel("换一局吗？", 326);
+        float top = panel("新开一局吗？", 326);
         u.image(v.art.skin(p.buddy), CX, top + 118, 103);
         u.strong("本局进度将清空，羊群会保留", CX, top + 192, 16, BROWN);
-        u.text("同一关重新发牌，三个道具全部补满", CX, top + 218, 14, MUTED);
+        u.text("使用已保存的搭配，三个道具全部补满", CX, top + 218, 14, MUTED);
         v.chip("cancel", "再想想", CX - 75, top + 269, 127, 45, 0, v::closePopup);
-        v.chip("confirm", "换一局", CX + 75, top + 269, 134, 45, 1, v::start);
+        v.chip("confirm", "新开一局", CX + 75, top + 269, 134, 45, 1, v::start);
+    }
+
+    private void leaveEditor() {
+        float top = panel("保存这套搭配吗？", 272);
+        u.strong("新开的牌局将使用这 15 种砖块", CX, top + 108, 16, BROWN);
+        u.text("当前牌局会保留原来的砖块", CX, top + 143, 14, MUTED);
+        v.chip("discard", "放弃修改", CX - 77, top + 211, 137, 45, 0, () -> v.show(v.galleryOrigin));
+        v.chip("save", "保存搭配", CX + 77, top + 211, 137, 45, 1, v.gallery.editor::apply);
     }
 
     private void materials() {

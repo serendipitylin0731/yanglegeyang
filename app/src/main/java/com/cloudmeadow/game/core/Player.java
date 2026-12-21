@@ -13,7 +13,8 @@ import java.util.zip.CRC32;
 
 /** The entire player state, including an unclaimed reward, is committed as one record. */
 public final class Player {
-    private static final int VERSION = 0x4d570002;
+    private static final int LEGACY = 0x4d570002;
+    private static final int VERSION = 0x4d570003;
     private final Random random;
     private int priorPattern = -1;
     private final List<Integer> members = new ArrayList<>();
@@ -22,9 +23,9 @@ public final class Player {
     private int[] offer;
     private Round active;
     private int[] appearance;
-    public int mode = 1;
+    private int faceCount;
     public int buddy;
-    public boolean sound = true, haptics = true, reducedMotion;
+    public boolean music = true, sound = true, haptics = true, reducedMotion;
     public boolean followNewest = true;
 
     public Player(int skins, int faces) {
@@ -32,40 +33,41 @@ public final class Player {
     }
 
     Player(int skins, int faces, Random random) {
-        if (skins < 3 || faces < 1) throw new IllegalArgumentException("Incomplete catalogue");
+        if (skins < 3 || faces < Deal.KINDS) throw new IllegalArgumentException("Incomplete catalogue");
         this.random = random;
         flock = new int[skins];
-        pool = new int[Math.min(16, faces)];
-        for (int i = 0; i < pool.length; i++) pool[i] = i;
+        faceCount = faces;
+        pool = TileSet.complete(new int[0]);
     }
 
-    public void expand(int skinCount) {
+    public void expand(int skinCount, int tileCount) {
+        faceCount = Math.max(faceCount, tileCount);
         if (skinCount > flock.length) flock = Arrays.copyOf(flock, skinCount);
     }
 
     public int wins() { return members.size(); }
     public int member(int index) { return members.get(index); }
-    public int level() { return wins() + 1; }
     public int owned(int skin) { return flock[skin]; }
     public int[] pool() { return pool.clone(); }
     public Round active() { return active; }
     public boolean pending() { return offer != null; }
     public int candidate(int slot) { return offer[slot]; }
 
+    public boolean canContinue() {
+        return active != null && !pending() && (!active.full()
+                || active.usable(Round.UNDO) || active.usable(Round.MOVE_OUT));
+    }
+
     public void select(int[] types) {
-        int[] copy = types.clone();
-        if (copy.length == 0) throw new IllegalArgumentException("Choose at least one tile");
-        Arrays.sort(copy);
-        for (int i = 0; i < copy.length; i++)
-            if (copy[i] < 0 || (i > 0 && copy[i] == copy[i - 1]))
-                throw new IllegalArgumentException("Invalid tile list");
-        pool = copy;
+        TileSet.validate(types);
+        for (int id : types) if (id >= faceCount) throw new IllegalArgumentException("Unknown tile");
+        pool = types.clone();
     }
 
     /** A fresh round is distinct from resuming the existing one, even after a loss. */
     public boolean start() {
         if (pending()) return false;
-        active = Deal.create(random.nextLong(), level(), mode, pool, priorPattern);
+        active = Deal.create(random.nextLong(), pool, priorPattern);
         priorPattern = active.pattern;
         return true;
     }
@@ -125,7 +127,7 @@ public final class Player {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             DataOutputStream out = new DataOutputStream(bytes);
             out.writeInt(VERSION);
-            out.writeByte(mode);
+            out.writeBoolean(music);
             out.writeInt(buddy);
             out.writeByte(priorPattern);
             out.writeBoolean(sound);
@@ -154,12 +156,16 @@ public final class Player {
         CRC32 crc = new CRC32();
         crc.update(bytes, 0, bytes.length - 4);
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes));
-        if (in.readInt() != VERSION) throw new IOException("Profile version");
+        int version = in.readInt();
+        boolean legacy = version == LEGACY;
+        if (!legacy && version != VERSION) throw new IOException("Profile version");
         Player p = new Player(skinCount, faceCount);
-        p.mode = in.readUnsignedByte();
+        if (legacy) {
+            if (in.readUnsignedByte() > 2) throw new IOException("Invalid legacy setting");
+        } else p.music = in.readBoolean();
         p.buddy = in.readInt();
         p.priorPattern = in.readByte();
-        if (p.mode > 2 || p.buddy < 0 || p.buddy >= skinCount
+        if (p.buddy < 0 || p.buddy >= skinCount
                 || p.priorPattern < -1 || p.priorPattern >= Deal.PATTERNS.length)
             throw new IOException("Profile values");
         p.sound = in.readBoolean();
@@ -175,14 +181,16 @@ public final class Player {
             p.flock[id]++;
         }
         int m = in.readInt();
-        if (m < 1 || m > faceCount) throw new IOException("Tile count");
-        p.pool = new int[m];
+        if (m < 1 || m > faceCount || (!legacy && m != Deal.KINDS)) throw new IOException("Tile count");
+        int[] selected = new int[m];
         for (int i = 0; i < m; i++) {
             int value = in.readInt();
-            if (value < 0 || value >= faceCount || (i > 0 && value <= p.pool[i - 1]))
+            if (value < 0 || value >= faceCount || (legacy && i > 0 && value <= selected[i - 1]))
                 throw new IOException("Tile list");
-            p.pool[i] = value;
+            selected[i] = value;
         }
+        try { p.select(legacy ? TileSet.complete(selected) : selected); }
+        catch (IllegalArgumentException invalid) { throw new IOException("Invalid tiles", invalid); }
         if (in.readBoolean()) {
             p.offer = new int[3];
             for (int i = 0; i < 3; i++) {
@@ -192,9 +200,13 @@ public final class Player {
                 p.offer[i] = id;
             }
         }
-        if (in.readBoolean()) p.active = Round.read(in, faceCount);
+        if (in.readBoolean()) {
+            // Version 1.0 put two obsolete progression fields before the board payload.
+            if (legacy && (in.readInt() != p.wins() + 1 || in.readUnsignedByte() > 2))
+                throw new IOException("Invalid legacy board");
+            p.active = Round.read(in, faceCount);
+        }
         if (p.pending() != (p.active != null && p.active.won())
-                || (p.active != null && p.active.level != p.level())
                 || in.readInt() != (int) crc.getValue() || in.available() != 0)
             throw new IOException("Incomplete profile");
         return p;

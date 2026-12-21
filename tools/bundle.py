@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copy the supplied PNGs without re-encoding, index them, verify the APK by content."""
+"""Copy the supplied PNGs and music without re-encoding, index them, verify the APK by content."""
 from argparse import ArgumentParser
 from collections import Counter, defaultdict
 from hashlib import sha256
@@ -98,7 +98,11 @@ def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="Directory containing block.zip and skin.zip")
     parser.add_argument("--verify-apk", type=Path, help="Compare the APK with the provided ZIPs instead of writing")
+    parser.add_argument("--music", type=Path, help="MP3 path, defaults to beep_.mp3 in the input directory")
     args = parser.parse_args()
+    music = (args.music or args.directory / "beep_.mp3").read_bytes()
+    ensure(len(music) > 4 and (music.startswith(b"ID3") or
+           music[0] == 255 and music[1] & 224 == 224), "Expected an MP3 soundtrack")
     expected = dict(index_blocks(args.directory / "block.zip"))
     expected.update(index_skins(args.directory / "skin.zip"))
     print(Counter(k.split("/")[0] for k in expected))
@@ -109,8 +113,13 @@ def main():
             ensure(expected.keys() == packaged, "APK catalogue is incomplete or contains stale assets")
             for item, data in expected.items():
                 ensure(apk.read(prefix + item) == data, "Content mismatch: " + item)
-            print("All PNG records, shared tile art and indexes match the supplied archives.")
+            tracks = [p for p in apk.namelist() if p.endswith(".mp3")]
+            ensure(len(tracks) == 1 and apk.read(tracks[0]) == music, "Soundtrack mismatch")
+            print("All PNG records, shared tile art, indexes and the MP3 match the input files.")
         return
+    track = ROOT / "app/src/main/res/raw/meadow_music.mp3"
+    track.parent.mkdir(parents=True, exist_ok=True)
+    track.write_bytes(music)
     for key, data in expected.items():
         target = ART / key
         target.parent.mkdir(parents=True, exist_ok=True)

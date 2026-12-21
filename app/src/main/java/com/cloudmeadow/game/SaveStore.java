@@ -19,12 +19,21 @@ final class SaveStore {
             String encoded = prefs.getString(key, null);
             if (encoded == null) continue;
             try {
-                return Player.decode(Base64.decode(encoded, Base64.NO_WRAP), art.skinCount(), art.tileCount());
+                Player restored = Player.decode(Base64.decode(encoded, Base64.NO_WRAP), art.skinCount(), art.tileCount());
+                // Keep the last readable snapshot when repairing a broken primary entry.
+                if ("previous".equals(key)) prefs.edit().putString("current", encoded).apply();
+                return restored;
             } catch (IllegalArgumentException | IOException error) {
                 Log.w("Meadow", "Cannot restore " + key + " record", error);
             }
         }
         return new Player(art.skinCount(), art.tileCount());
+    }
+
+    void flush(Player p) {
+        save(p);
+        // Finish queued tap writes at the lifecycle boundary, never block each individual tap.
+        if (!prefs.edit().commit()) Log.w("Meadow", "Could not flush saved game");
     }
 
     void save(Player p) {

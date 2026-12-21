@@ -24,7 +24,7 @@ import static com.cloudmeadow.game.Ink.*;
 /** The canvas and its accessibility tree share one hit map. */
 final class MeadowView extends View {
     enum Page { HOME, GAME, SKINS, TILES, FLOCK, PRIZE, WELCOME }
-    enum Popup { NONE, SETTINGS, HELP, REDEAL, IMPORT }
+    enum Popup { NONE, SETTINGS, HELP, REDEAL, IMPORT, LEAVE_EDITOR }
     final MainActivity host;
     final Player p;
     final Art art;
@@ -76,7 +76,7 @@ final class MeadowView extends View {
         gallery = new Gallery(this);
         menus = new Menus(this);
         pasture = new Pasture(this);
-        page = p.pending() ? Page.PRIZE : p.active() == null ? Page.HOME : Page.GAME;
+        page = p.pending() ? Page.PRIZE : Page.HOME;
         entered = SystemClock.uptimeMillis();
         setFocusable(true);
         setClickable(true);
@@ -192,6 +192,7 @@ final class MeadowView extends View {
 
     @Override public boolean onTouchEvent(MotionEvent event) {
         if (scale <= 0) return true;
+        boolean editing = page == Page.TILES && modal == Popup.NONE;
         int index = event.getActionIndex();
         float x = (event.getX(index) - originX) / scale;
         float y = (event.getY(index) - originY) / scale;
@@ -202,13 +203,18 @@ final class MeadowView extends View {
                 downX = x; downY = y;
                 int idx = hit(x, y);
                 pressed = idx < 0 ? null : targets.get(idx).id;
+                if (editing) gallery.editor.begin(pressed, x, y);
                 invalidate();
                 return true;
             case MotionEvent.ACTION_MOVE:
                 int pos = event.findPointerIndex(pointer);
-                if (pos >= 0 && Math.hypot((event.getX(pos) - originX) / scale - downX,
-                        (event.getY(pos) - originY) / scale - downY) > 18) {
-                    pressed = null; invalidate();
+                if (pos >= 0) {
+                    float px = (event.getX(pos) - originX) / scale;
+                    float py = (event.getY(pos) - originY) / scale;
+                    if ((editing && gallery.editor.move(px, py)) || Math.hypot(px - downX, py - downY) > 18) {
+                        pressed = null;
+                        invalidate();
+                    }
                 }
                 return true;
             case MotionEvent.ACTION_UP:
@@ -217,6 +223,11 @@ final class MeadowView extends View {
                 pointer = -1;
                 String id = pressed;
                 pressed = null;
+                if (editing && gallery.editor.end(x, y)) {
+                    invalidate();
+                    if (manager.isEnabled()) sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+                    return true;
+                }
                 if (modal == Popup.NONE && isGallery() && Math.abs(x - downX) > 50
                         && Math.abs(x - downX) > Math.abs(y - downY) * 1.3f) {
                     gallery.turn(x > downX ? -1 : 1);
@@ -230,9 +241,16 @@ final class MeadowView extends View {
                 invalidate();
                 return true;
             case MotionEvent.ACTION_CANCEL:
-                pointer = -1; pressed = null; invalidate(); return true;
+                cancelTouch(); return true;
             default: return true;
         }
+    }
+
+    void cancelTouch() {
+        pointer = -1;
+        pressed = null;
+        gallery.editor.cancel();
+        invalidate();
     }
 
     @Override public boolean performClick() {
@@ -270,7 +288,7 @@ final class MeadowView extends View {
         keyboard = -1;
         access.focused = -1;
         access.hovered = -1;
-        pressed = null;
+        cancelTouch();
         targets.clear();
         noteUntil = 0;
         invalidate();
@@ -305,10 +323,14 @@ final class MeadowView extends View {
 
     boolean isGallery() { return page == Page.TILES || page == Page.SKINS || page == Page.FLOCK; }
 
+    String playLabel() {
+        return p.pending() || p.canContinue() ? "继续挑战" : "新开一局";
+    }
+
     void play() {
         if (p.pending()) { show(Page.PRIZE); return; }
-        if (p.active() == null) start();
-        else show(Page.GAME);
+        if (p.canContinue()) show(Page.GAME);
+        else start();
     }
 
     void start() {

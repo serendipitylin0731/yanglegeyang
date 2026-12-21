@@ -96,7 +96,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
-        store.save(player);
+        game.cancelTouch();
+        store.flush(player);
         sounds.pause();
         super.onPause();
     }
@@ -149,7 +150,7 @@ public final class MainActivity extends Activity {
     }
 
     void credits() {
-        StringBuilder content = new StringBuilder("咩咩山谷  1.0.0\n\n皮肤、砖块来自本地素材包 skin.zip 和 block.zip，原图归各自权利人所有。本应用为独立项目。\n\n");
+        StringBuilder content = new StringBuilder("咩咩山谷  " + getString(R.string.version_name) + "\n\n皮肤、砖块来自本地素材包 skin.zip 和 block.zip，背景音乐来自本地音频文件。图片与音乐归各自权利人所有。本应用为独立项目。\n\n");
         for (String name : new String[]{"licenses/fluent-emoji.txt", "licenses/zcool.txt"}) {
             try (BufferedReader br = new BufferedReader(new InputStreamReader(getAssets().open(name), StandardCharsets.UTF_8))) {
                 content.append(name.contains("fluent") ? "界面图标 · Fluent Emoji\n" : "标题字体 · 站酷快乐体\n");
@@ -205,10 +206,8 @@ public final class MainActivity extends Activity {
             runOnUiThread(() -> {
                 importing = false;
                 if (isDestroyed()) { art.close(); return; }
-                art.reload();
+                art.refresh(player);
                 importStatus = status;
-                player.expand(art.skinCount());
-                player.appearances(art.appearances());
                 game.save();
                 if (game.isGallery()) game.gallery.refreshAfterImport(oldSkins, oldTiles);
                 if (game.modal != MeadowView.Popup.IMPORT) game.note(status);

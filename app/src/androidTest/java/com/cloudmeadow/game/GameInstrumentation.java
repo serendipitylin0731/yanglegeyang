@@ -5,6 +5,7 @@ import android.app.Instrumentation;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.media.MediaPlayer;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
@@ -21,6 +22,8 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -62,6 +65,7 @@ public final class GameInstrumentation extends Instrumentation {
                 case "resume": resume(); break;
                 case "assets": assets(); break;
                 case "pasture": pasture(); break;
+                case "music": music(); break;
                 default: throw new AssertionError(phase);
             }
             onUi(() -> { game.save(); activity.finish(); });
@@ -107,6 +111,27 @@ public final class GameInstrumentation extends Instrumentation {
         });
     }
 
+    private void drag(String source, String dest, boolean cancel) {
+        onUi(() -> {
+            game.draw(canvas);
+            MeadowView.Target from = game.find(source), to = game.find(dest);
+            check(from != null && to != null, "drag targets " + source + " / " + dest);
+            long down = SystemClock.uptimeMillis();
+            for (int j = 0; j <= 8; j++) {
+                float t = j / 8f;
+                float x = game.originX + game.scale * (from.area.centerX() * (1-t) + to.area.centerX() * t);
+                float y = game.originY + game.scale * (from.area.centerY() * (1-t) + to.area.centerY() * t);
+                int action = j == 0 ? MotionEvent.ACTION_DOWN : j == 8 ?
+                        (cancel ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP) : MotionEvent.ACTION_MOVE;
+                MotionEvent event = MotionEvent.obtain(down, down + 32 * j, action, x, y, 0);
+                game.dispatchTouchEvent(event);
+                event.recycle();
+                game.draw(canvas);
+            }
+            taps++;
+        });
+    }
+
     private void snapshot(String name) throws Exception {
         frame();
         File file = new File(activity.getFilesDir(), name + ".png");
@@ -117,10 +142,17 @@ public final class GameInstrumentation extends Instrumentation {
 
     private void play() throws Exception {
         check(game.page == HOME && player.active() == null && player.wins() == 0, "Use a fresh debug app");
+        check(game.find("play").label.equals("新开一局") && game.find("restart") == null, "first home");
+        snapshot("home");
         tap("help");
         snapshot("instructions");
         tap("ok");
         tap("settings");
+        snapshot("settings");
+        check(game.find("mode-0") == null && player.music, "no difficulty selector");
+        check(activity.sounds.track != null && activity.sounds.track.isLooping(), "local loop available");
+        tap("music");
+        check(!activity.sounds.track.isPlaying() && player.sound && !player.music, "separate music toggle");
         tap("motion");
         tap("sound");
         tap("haptics");
@@ -150,33 +182,53 @@ public final class GameInstrumentation extends Instrumentation {
         tap("back");
         tap("menu-1");
         snapshot("tiles");
-        tap("group-2");
-        tap("apply");
-        check(player.pool().length == 736, "all 736 tiles");
-        tap("menu-1");
-        tap("group-3");
-        tap("select-1");
+        check(game.gallery.hits.size() == 736, "all 736 tiles");
+        int[] original = player.pool();
+        check(original.length == 15, "fixed selection size");
+        drag("option-15", "slot-1", true);
+        check(!game.gallery.editor.dirty(), "cancel changed draft");
+        drag("option-15", "slot-1", false);
+        check(game.gallery.editor.at(1) == 15, "replace");
+        drag("option-2", "slot-1", false);
+        check(game.gallery.editor.at(1) == 2 && game.gallery.editor.at(2) == 15, "duplicates swap");
+        tap("undo-edit");
+        check(game.gallery.editor.at(1) == 15 && game.gallery.editor.at(2) == 2, "undo");
         tap("next-page");
-        tap("select-19");
-        tap("selected");
-        check(game.gallery.hits.equals(Arrays.asList(1,19)), "mix themes");
-        tap("select-1");
-        check(game.gallery.hits.equals(Arrays.asList(19)), "selected items stay in sync");
-        tap("selected");
-        tap("select-1");
-        tap("apply");
-        check(Arrays.equals(player.pool(), new int[]{1,19}), "apply individual choices");
-        tap("menu-1");
+        drag("option-19", "slot-9", false);
+        check(game.gallery.editor.at(9) == 19 && game.gallery.editor.at(1) == 15, "mix themes");
         onUi(() -> game.gallery.search("星际漫游"));
         check(game.gallery.hits.size() == 16, "last theme name");
-        tap("group-0");
+        tap("option-735");
+        tap("slot-5");
+        tap("slot-0");
+        tap("option-720");
+        check(game.gallery.editor.at(0) == 720 && game.gallery.editor.at(5) == 735, "both tap directions");
+        drag("option-721", "apply", false);
+        check(game.page == TILES && game.gallery.editor.at(1) == 15, "outside drop");
+        check(Arrays.equals(original, player.pool()), "draft changed saved choices");
+        snapshot("mixed");
+        tap("back");
+        snapshot("before-save");
+        tap("close");
         tap("apply");
-        check(player.pool()[0] == 720 && player.pool().length == 16, "select a theme");
+        int[] chosen = {720,15,2,3,4,735,6,7,8,19,10,11,12,13,14};
+        check(Arrays.equals(chosen, player.pool()), "ordered selection");
+        tap("menu-1");
+        check(game.gallery.editor.at(0) == 720 && game.gallery.editor.at(9) == 19, "reopen editor");
+        drag("option-721", "slot-2", false);
+        tap("back");
+        tap("discard");
+        check(Arrays.equals(chosen, player.pool()), "discard");
         tap("play");
         Round b = player.active();
-        check(game.page == GAME && b.total() == 72, "first game");
+        check(game.page == GAME && b.total() == 270, "first challenge");
+        for (int face : chosen) {
+            int count = 0;
+            for (int i = 0; i < b.total(); i++) if (b.face(i) == face) count++;
+            check(count == 18, "selected face not used exactly 18 times");
+        }
         snapshot("round");
-        List<Integer> route = TestPath.first(b, player.pool());
+        List<Integer> route = TestPath.route(b, player.pool(), -1);
         for (int i = 0; i < route.size(); i++) {
             int id = route.get(i);
             check(b.exposed(id), "route blocked");
@@ -237,7 +289,7 @@ public final class GameInstrumentation extends Instrumentation {
         tap("back");
         tap("next");
         Round active = player.active();
-        check(active.level == 2 && active.total() == 108, "next level");
+        check(active.total() == 270, "next challenge");
         for (int t = 1; t <= 4; t *= 2) check(active.available(t), "fresh tools");
         for (int i = 0; i < 2; i++) tap("tile-" + open(active));
         tap("tool-1");
@@ -260,14 +312,28 @@ public final class GameInstrumentation extends Instrumentation {
 
     private void resume() throws Exception {
         restored();
-        check(game.page == GAME && player.active().parked.size() == 2, "resume round");
+        check(game.page == HOME && player.active().parked.size() == 2 && player.canContinue(), "resume home");
+        check(!player.music && !activity.sounds.track.isPlaying(), "persisted music preference");
+        check(game.find("play").label.equals("继续挑战") && game.find("restart").label.equals("新开一局"), "resume actions");
+        snapshot("continue");
         Round old = player.active();
+        tap("restart");
+        tap("cancel");
+        restored();
+        tap("play");
+        check(game.page == GAME && old == player.active(), "continued same game");
+        tap("home");
+        tap("menu-1");
+        drag("option-721", "slot-2", false);
+        tap("back");
+        tap("save");
+        tap("play");
+        check(player.pool()[2] == 721 && player.active() == old && old.parked.size() == 2, "editable future set");
         tap("settings");
-        tap("mode-2");
         tap("restart");
         tap("confirm");
         Round b = player.active();
-        check(old.seed != b.seed && old.pattern != b.pattern && b.level == 2 && b.total() == 240, "new layout");
+        check(old.seed != b.seed && old.pattern != b.pattern && b.total() == 270, "new layout");
         snapshot("hard");
         for (int j = 0; j < 20 && !b.full(); j++) tap("tile-" + open(b));
         check(b.full(), "fill hand");
@@ -281,7 +347,7 @@ public final class GameInstrumentation extends Instrumentation {
         tap("home");
         tap("restart");
         tap("confirm");
-        check(player.active().remaining() == 240 && player.wins() == 1, "unlimited restarts");
+        check(player.active().remaining() == 270 && player.wins() == 1, "unlimited restarts");
     }
 
     private void assets() throws Exception {
@@ -319,22 +385,31 @@ public final class GameInstrumentation extends Instrumentation {
         imp.read(new ByteArrayInputStream(bytes.toByteArray()), "测试.zip");
         check(imp.summary().equals("新增 2 · 重复 3 · 失败 1"), imp.summary());
         onUi(() -> {
-            art.reload();
+            art.refresh(player);
             check(art.skinCount() == 746 && art.tileCount() == 737, "extended library");
+            check(player.owned(745) == 0, "new skin should not be owned");
             check(art.skinName(745).equals("新伙伴") && art.tileName(736).equals("新砖块"), "UTF-8 names");
+            game.draw(canvas);
         });
+        tap("menu-1");
+        onUi(() -> game.gallery.search("新砖块"));
+        drag("option-736", "slot-3", false);
+        tap("apply");
+        check(player.pool()[3] == 736, "newly imported tile selectable");
     }
 
     private void pasture() throws Exception {
         // Feed the same model from its public actions, then interact with a multi-page herd.
         onUi(() -> {
-            player.mode = 0;
             player.reducedMotion = true;
-            player.select(new int[]{0});
+            int lastPattern = player.active().pattern;
             for (int i = 0; i < 16; i++) {
+                int previous = lastPattern;
                 check(player.start(), "start herd test");
                 Round deal = player.active();
-                while (!player.pending()) check(player.pick(open(deal)), "herd test pick");
+                lastPattern = deal.pattern;
+                for (int tile : TestPath.route(deal, player.pool(), previous))
+                    check(player.pick(tile), "herd test pick");
                 check(player.adopt(i % 3) >= 0, "herd test adopt");
             }
             game.show(HOME);
@@ -349,5 +424,44 @@ public final class GameInstrumentation extends Instrumentation {
         tap("prev");
         tap("roster-button");
         snapshot("by-skin");
+    }
+
+    private void music() throws Exception {
+        MediaPlayer track = activity.sounds.track;
+        check(track != null && track.isLooping() && !player.music && !track.isPlaying(), "music starts muted");
+        tap("settings");
+        tap("music");
+        tap("resume");
+        check(player.music && !player.sound && track.isPlaying(), "music with effects off");
+        SystemClock.sleep(400);
+        int before = track.getCurrentPosition();
+        tap("menu-1");
+        tap("next-page");
+        tap("back");
+        SystemClock.sleep(260);
+        check(track == activity.sounds.track && track.getCurrentPosition() > before, "continuous across screens");
+        CountDownLatch seek = new CountDownLatch(1);
+        onUi(() -> {
+            track.setOnSeekCompleteListener(mp -> seek.countDown());
+            track.seekTo(track.getDuration() - 850);
+        });
+        check(seek.await(5, TimeUnit.SECONDS), "seek for loop test");
+        int nearEnd = track.getCurrentPosition();
+        check(nearEnd > track.getDuration() - 2500, "near end of music");
+        SystemClock.sleep(2000);
+        int looped = track.getCurrentPosition();
+        check(looped < 4000 && track.isPlaying(), "music did not loop: " + nearEnd + " to " + looped);
+        onUi(() -> callActivityOnPause(activity));
+        check(!track.isPlaying(), "paused in background");
+        int stopped = track.getCurrentPosition();
+        SystemClock.sleep(330);
+        check(Math.abs(stopped - track.getCurrentPosition()) < 120, "position changed in background");
+        onUi(() -> callActivityOnResume(activity));
+        SystemClock.sleep(500);
+        check(track.isPlaying() && track.getCurrentPosition() > stopped, "resumed without restart");
+        tap("settings");
+        tap("music");
+        check(!track.isPlaying() && !player.music, "stop music");
+        tap("resume");
     }
 }

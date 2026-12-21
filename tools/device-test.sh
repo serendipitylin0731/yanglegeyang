@@ -12,7 +12,7 @@ device=(adb -s "$serial")
 "${device[@]}" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 "${device[@]}" shell pm clear com.cloudmeadow.game.debug
 mkdir -p build/device-checks
-for phase in play claim resume assets pasture; do
+for phase in play claim resume assets pasture music; do
   "${device[@]}" shell am force-stop com.cloudmeadow.game.debug
   "${device[@]}" shell am instrument -w -e phase "$phase" \
     com.cloudmeadow.game.debug.test/com.cloudmeadow.game.GameInstrumentation \

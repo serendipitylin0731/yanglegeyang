@@ -15,6 +15,8 @@ import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.util.LruCache;
 
+import com.cloudmeadow.game.core.Player;
+
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
@@ -94,8 +96,15 @@ final class Art extends SQLiteOpenHelper {
         return getWritableDatabase().insertWithOnConflict("art", null, v, SQLiteDatabase.CONFLICT_IGNORE) != -1;
     }
 
+    // Called on the UI thread. Never expose a bigger library with the previous ownership table.
+    void refresh(Player player) {
+        reload();
+        player.expand(skinCount(), tileCount());
+        player.appearances(appearances());
+    }
+
     // Entries are append-only. Reload the metadata after a batch, never all the bitmaps.
-    void reload() {
+    private void reload() {
         moreSkins.clear();
         moreTiles.clear();
         try (Cursor c = getReadableDatabase().rawQuery("SELECT id, skin, name FROM art ORDER BY id", null)) {

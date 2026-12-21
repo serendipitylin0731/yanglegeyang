@@ -1,11 +1,8 @@
 package com.cloudmeadow.game;
 
-import com.cloudmeadow.game.core.Deal;
 import com.cloudmeadow.game.core.Player;
 
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.BitSet;
 import java.util.List;
 import java.util.Locale;
 
@@ -20,30 +17,26 @@ final class Gallery {
     private final Player p;
     private final Art art;
     private final Ink u;
-    private final BitSet draft = new BitSet();
+    final TileEditor editor;
     final List<Integer> hits = new ArrayList<>();
     private int page, preview = -1;
     private static final int HERD_PAGE = 12;
     private boolean roster;
     private String query = "";
     private MeadowView.Page section = SKINS;
-    private boolean selectedOnly;
 
-    Gallery(MeadowView view) { v = view; p = v.p; art = v.art; u = v.u; }
+    Gallery(MeadowView view) { v = view; p = v.p; art = v.art; u = v.u; editor = new TileEditor(v, this); }
 
     void open(MeadowView.Page section) {
         this.section = section;
         roster = false;
-        draft.clear();
-        for (int id : p.pool()) draft.set(id);
-        selectedOnly = false;
+        if (section == TILES) editor.open();
         search("");
-        if (section == TILES) page = Math.max(0, draft.nextSetBit(0) / 16);
+        if (section == TILES) page = editor.at(0) / 16;
         else if (section == SKINS && hits.contains(p.buddy)) page = hits.indexOf(p.buddy) / PER_SKIN_PAGE;
     }
 
     void refreshAfterImport(int oldSkins, int oldTiles) {
-        selectedOnly = false;
         search("");
         if (section == SKINS && oldSkins < art.skinCount()) page = oldSkins / PER_SKIN_PAGE;
         if (section == TILES && oldTiles < art.tileCount()) page = oldTiles / 16;
@@ -56,7 +49,8 @@ final class Gallery {
         } else if (section == FLOCK && roster) {
             roster = false;
             search("");
-        } else v.show(v.galleryOrigin);
+        } else if (section == TILES && editor.dirty()) v.popup(LEAVE_EDITOR);
+        else v.show(v.galleryOrigin);
     }
 
     void search(String input) {
@@ -70,7 +64,6 @@ final class Gallery {
         int count = tiles ? art.tileCount() : art.skinCount();
         for (int id = 0; id < count; id++) {
             if (section == FLOCK && p.owned(id) == 0) continue;
-            if (tiles && selectedOnly && !draft.get(id)) continue;
             if (!key.isEmpty()) {
                 String code = (tiles ? art.themeCode(id / 16) : art.skinCode(id)).toLowerCase(Locale.ROOT);
                 String label = tiles ? art.themeName(id / 16) + " " + art.tileName(id) : art.skinName(id);
@@ -96,7 +89,7 @@ final class Gallery {
         v.sound(Sounds.TAP);
     }
 
-    private void jump() {
+    void jump() {
         v.host.ask("跳到第几页", "1 – " + pages(), "", true, input -> {
             try { page = Math.min(pages()-1, Math.max(0, Integer.parseInt(input) - 1)); }
             catch (NumberFormatException ignored) { v.note("请输入页码"); }
@@ -106,8 +99,8 @@ final class Gallery {
 
     void draw() {
         float h = v.h;
-        v.icon("back", section == TILES ? "返回，不保存修改" : "返回", 38, 35, "back", this::dismiss);
-        String title = section == TILES ? "砖块图鉴" : section == SKINS ? "皮肤图鉴" : "我的羊群";
+        v.icon("back", "返回", 38, 35, "back", this::dismiss);
+        String title = section == TILES ? "砖块搭配" : section == SKINS ? "皮肤图鉴" : "我的羊群";
         u.outline(title, CX, 33, 30, BROWN, CREAM, 5);
         if (grazing()) {
             v.icon("roster", "按款式查看羊群名册", WIDTH - 38, 35, "book", () -> {
@@ -118,15 +111,15 @@ final class Gallery {
         if (section == FLOCK && p.wins() == 0) {
             u.image(art.skin(p.buddy), CX, h * .335f, 177);
             u.heading("羊群还在路上", CX, h * .531f, 27, BROWN);
-            u.strong("每过一关，选一只羊带回牧场", CX, h * .604f, 17, PINE);
-            v.button("go-play", p.pending() ? "挑选新伙伴" : "去闯关", CX, h * .761f, 234, 57, v::play);
+            u.strong("每赢一局，选一只羊带回牧场", CX, h * .604f, 17, PINE);
+            v.button("go-play", v.playLabel(), CX, h * .761f, 234, 57, v::play);
             return;
         }
         if (grazing()) flock();
+        else if (section == TILES) editor.draw(page, pages(), query, hits);
         else {
             searchBar();
-            if (section == TILES) tiles();
-            else skins();
+            skins();
         }
         if (preview >= 0 && v.modal == NONE) {
             v.targets.clear();
@@ -175,12 +168,11 @@ final class Gallery {
         else u.strong("点小羊看详情", CX, v.h - 117, 15, PINE);
         v.chip("roster-button", "羊群名册", CX - 91, v.h - 57, 142, 51, 0,
                 () -> { roster = true; search(""); });
-        v.button("go-play", p.pending() ? "领取伙伴" : "继续闯关", CX + 80, v.h - 57, 162, 51, v::play);
+        v.button("go-play", v.playLabel(), CX + 80, v.h - 57, 162, 51, v::play);
     }
 
     private void searchBar() {
-        boolean tiles = section == TILES;
-        String prompt = tiles ? "搜主题、砖块名或主题编号" : "搜索名字或编号";
+        String prompt = "搜索名字或编号";
         float x = 141;
         u.box(x, 89, 245, 36, 18, 0xfaffffef);
         u.border(x, 89, 245, 36, 18, 0xff8d8056, 1.55f);
@@ -188,24 +180,16 @@ final class Gallery {
         u.line(44, 92, 49, 97, 2.3f, MUTED);
         u.fit(query.isEmpty() ? prompt : query, x+5, 89, 14, query.isEmpty() ? MUTED : DARK, 181);
         v.target("search", prompt, x, 89, 244, 41,
-                () -> v.host.ask(tiles ? "搜索砖块" : "搜索皮肤", prompt, query, false, this::search));
+                () -> v.host.ask("搜索皮肤", prompt, query, false, this::search));
         if (!query.isEmpty()) {
             u.close(244, 89, 5, MUTED);
             v.target("clear-search", "清除搜索", 245, 89, 38, 42, () -> search(""));
         }
-        if (tiles) {
-            String label = selectedOnly ? "查看全部" : "已选 " + draft.cardinality();
-            v.chip("selected", label, 322, 88, 101, 34, selectedOnly ? 2 : 0, () -> {
-                selectedOnly = !selectedOnly;
-                search("");
-            });
-        } else {
-            v.chip("switch", section == SKINS ? "我的羊群" : "全部皮肤", 322, 88, 101, 34, 0, () -> {
-                MeadowView.Page next = section == SKINS ? FLOCK : SKINS;
-                open(next);
-                v.show(next);
-            });
-        }
+        v.chip("switch", section == SKINS ? "我的羊群" : "全部皮肤", 322, 88, 101, 34, 0, () -> {
+            MeadowView.Page next = section == SKINS ? FLOCK : SKINS;
+            open(next);
+            v.show(next);
+        });
     }
 
     private void pageBar(float y) {
@@ -216,7 +200,7 @@ final class Gallery {
         arrows(y, 104, pages());
     }
 
-    private void arrows(float y, float offset, int total) {
+    void arrows(float y, float offset, int total) {
         if (total < 2) return;
         u.pageArrow(CX - offset, y, -1);
         u.pageArrow(CX + offset, y, 1);
@@ -227,7 +211,7 @@ final class Gallery {
     private void empty(float y) {
         u.heading("没有找到", CX, y, 24, PINE);
         v.chip("reset-search", "查看全部", CX, y + 58, 135, 42, 0, () -> {
-            selectedOnly = false; search("");
+            search("");
         });
     }
 
@@ -269,7 +253,7 @@ final class Gallery {
         v.dim();
         u.panel(CX, cy, 340, 433);
         String code = art.skinCode(id);
-        u.fit((grazing() ? "第 " + (p.wins()-preview) + " 关  ·  " : "") + "编号 " + code,
+        u.fit((grazing() ? "第 " + (p.wins()-preview) + " 只  ·  " : "") + "编号 " + code,
                 CX, cy - 179, 16, MUTED, 220);
         u.image(art.skin(id), CX, cy - 56, 211, 192, 255);
         arrows(cy - 55, 136, entries());
@@ -284,95 +268,9 @@ final class Gallery {
         });
     }
 
-    private void tiles() {
-        float h = v.h;
-        int total = hits.size();
-        boolean themed = !selectedOnly && query.isEmpty();
-        String title = themed ? art.themeName(page) + "  ·  " + art.themeCode(page)
-                : (selectedOnly ? "已选砖块" : "搜索结果") + "  ·  " + total + " 张";
-        float barY = 138;
-        u.box(CX, barY, 245, 35, 17, 0xecffffef);
-        u.fit(title, CX, barY, 17, PINE, 228);
-        arrows(barY, 156, pages());
-        v.target("theme-jump", "点击跳页，" + title, CX, barY, 246, 42, this::jump);
-        float start = 168, end = h - 173;
-        float dy = Math.min(124, (end - start)/4);
-        start += (end - start - dy * 4) / 2;
-        for (int k = 0; k < size(); k++) {
-            final int index = page * size() + k;
-            if (index >= total) break;
-            int id = hits.get(index);
-            float x = CX + (k % 4 - 1.5f) * 88;
-            float y = start + (k / 4 + .5f) * dy;
-            float side = Math.min(72, (dy - 28) / 1.125f);
-            boolean marked = draft.get(id);
-            if (marked) {
-                u.box(x, y - 1, 81, dy - 5, 14, 0xeefaffd7);
-                u.border(x, y-1, 81, dy-5, 14, 0xff5e9f4e, 2);
-            } else {
-                u.box(x, y - 1, 81, dy - 5, 14, 0xbdfeffe6);
-            }
-            v.board.card(id, x, y - 9.5f - side * .0625f, side, false);
-            u.fit(shortName(art.tileName(id), 6), x, y + dy / 2 - 13, 13, BROWN, 76);
-            if (marked) {
-                u.dot(x+29, y - dy / 2 + 13, 11, CREAM);
-                u.dot(x+29, y - dy / 2 + 13, 9.5f, 0xff338657);
-                u.tick(x+29, y - dy / 2 + 13, 10, WHITE);
-            }
-            v.target("select-" + id, art.tileName(id) + (marked ? "，已选" : "，未选"), x, y, 85, dy - 1,
-                    () -> { draft.flip(id); refreshSelection(); });
-        }
-        if (total == 0) empty((start + end)/2 - 20);
-        float controls = h - 145;
-        String[] actions = {themed ? "只选本套" : "只选本页", themed ? "加入本套" : "加入本页", "全选", "清空"};
-        for (int i = 0; i < 4; i++) {
-            final int op = i;
-            float x = CX + (i - 1.5f) * 91;
-            v.chip("group-" + i, actions[i], x, controls, 84, 35, 0, () -> modify(op));
-        }
-        int n = draft.cardinality(), kinds = Deal.kinds(p.mode, p.level());
-        String info = n == 0 ? "至少选一张砖块" : n <= kinds ? "新局使用全部 " + n + " 种"
-                : "新局从 " + n + " 种里随机抽 " + kinds + " 种";
-        u.box(CX, h - 102, 343, 28, 14, 0xcaffffeb);
-        u.fit((page + 1) + " / " + pages() + " 页     " + info, CX, h - 102, 14, PINE, 330);
-        v.target("jump", "点击跳页", CX, h - 102, 335, 33, this::jump);
-        if (n > 0) v.button("apply", "保存选择", CX, h - 47, 236, 53, this::apply);
-        else v.chip("disabled", "保存选择", CX, h - 47, 236, 53, 3, null);
-    }
-
     static String shortName(String name, int length) {
         if (name.codePointCount(0, name.length()) <= length) return name;
         return name.substring(0, name.offsetByCodePoints(0, length - 1)) + "…";
-    }
-
-    private void modify(int operation) {
-        if (operation <= 1) {
-            if (operation == 0) draft.clear();
-            for (int i = page * size(); i < Math.min(hits.size(), (page+1)*size()); i++) draft.set(hits.get(i));
-        } else if (operation == 2) draft.set(0, art.tileCount());
-        else draft.clear();
-        if (selectedOnly && operation > 1) { selectedOnly = false; search(""); }
-        else refreshSelection();
-    }
-
-    private void refreshSelection() {
-        if (!selectedOnly) { v.invalidate(); return; }
-        int current = page;
-        search(query);
-        page = Math.min(current, pages() - 1);
-    }
-
-    private void apply() {
-        int[] selected = new int[draft.cardinality()];
-        int n = 0;
-        for (int i = draft.nextSetBit(0); i >= 0; i = draft.nextSetBit(i+1)) selected[n++] = i;
-        if (n == 0) return;
-        boolean change = !Arrays.equals(selected, p.pool());
-        p.select(selected);
-        v.save();
-        v.show(v.galleryOrigin);
-        if (change && p.active() != null && !p.pending()) v.note("已保存，新牌局生效");
-        else v.note("已选择 " + n + " 种砖块");
     }
 
 }

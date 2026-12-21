@@ -1,6 +1,5 @@
 package com.cloudmeadow.game;
 
-import com.cloudmeadow.game.core.Deal;
 import com.cloudmeadow.game.core.Player;
 
 import static com.cloudmeadow.game.Ink.*;
@@ -58,22 +57,23 @@ final class Pasture {
         u.daisy(86, centre + 58, 5);
         u.daisy(318, centre + 65, 8);
 
-        int mode = p.active() != null ? p.active().mode : p.mode;
-        float levelY = h * .594f;
-        u.box(CX, levelY, 171, 31, 16, 0xafedffbc);
-        u.strong("第 " + p.level() + " 关   ·   " + Deal.MODES[mode], CX, levelY, 16, 0xff42603c);
-        v.target("mode", "选择难度", CX, levelY, 186, 36, () -> v.popup(SETTINGS));
-
-        String title = p.pending() ? "选择新伙伴" : p.active() == null ? "开始游戏" : p.active().full() ? "查看牌局" : "继续游戏";
-        float playY = h * .695f;
+        if (p.canContinue() || p.pending()) {
+            float y = h * .594f;
+            String status = p.pending() ? "有新伙伴待领取"
+                    : "已消除 " + p.active().cleared() + " / " + p.active().total() + " 张";
+            u.box(CX, y, 178, 31, 16, 0xdffffce9);
+            u.strong(status, CX, y, 15, PINE);
+        }
+        String title = v.playLabel();
+        float playY = h * (p.canContinue() || p.pending() ? .689f : .668f);
         v.button("play", title, CX, playY, 258, Math.min(68, h * .091f), v::play);
         u.sparkle(CX - 102, playY, 10, CREAM);
         u.sparkle(CX + 102, playY, 10, CREAM);
-        if (p.active() != null && !p.pending()) {
+        if (p.canContinue()) {
             float retry = h * .789f;
             u.box(CX, retry, 126, 31, 16, 0xc6ffffe3);
-            u.strong("换一局", CX, retry, 16, PINE);
-            v.target("restart", "重新发牌", CX, retry, 130, 40, () -> v.popup(REDEAL));
+            u.strong("新开一局", CX, retry, 16, PINE);
+            v.target("restart", "新开一局", CX, retry, 130, 40, () -> v.popup(REDEAL));
         }
         float y = h * .902f;
         float height = Math.min(81, h * .105f);
@@ -111,7 +111,7 @@ final class Pasture {
     void prize() {
         float h = v.h;
         confetti();
-        u.outline("第 " + p.level() + " 关通过啦", CX, h * .093f, 34, BROWN, CREAM, 6);
+        u.outline("挑战成功！", CX, h * .093f, 34, BROWN, CREAM, 6);
         u.outline("选一只加入羊群", CX, h * .18f, 26, PINE, CREAM, 4);
         int current = v.chosen < 0 ? 1 : v.chosen;
         float heroY = h * .348f, wave = v.wave(500, 3);
@@ -154,7 +154,7 @@ final class Pasture {
         drawLamb(v.adopted, CX, h * .377f, Math.min(236, h * .32f), lift);
         u.fit(art.skinName(v.adopted) + " 加入了羊群", CX, h * .582f, 23, DARK, WIDTH - 44);
         u.strong("羊群里有 " + p.wins() + " 只羊啦", CX, h * .649f, 17, PINE);
-        v.button("next", "下一关", CX, h * .775f, 242, 58, v::start);
+        v.button("next", "新开一局", CX, h * .775f, 242, 58, v::start);
         v.chip("flock", "我的羊群", CX + 73, h * .90f, 134, 44, 0, () -> v.openGallery(FLOCK));
         v.chip("home", "回到牧场", CX - 73, h * .90f, 134, 44, 0, () -> v.show(HOME));
     }

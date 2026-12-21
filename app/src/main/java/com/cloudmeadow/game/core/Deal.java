@@ -14,52 +14,31 @@ import static com.cloudmeadow.game.core.Round.UNIT;
 /** Procedural layouts, plus construction of one legal route through every fresh board. */
 public final class Deal {
     public static final String[] PATTERNS = {"三叶丘", "蝴蝶谷", "花环", "风筝", "星芒", "溪流", "云团", "风车"};
-    public static final String[] MODES = {"轻松", "渐进", "挑战"};
+    public static final int KINDS = 15;
+    public static final int COPIES = 18;
+    public static final int TOTAL = KINDS * COPIES;
 
     private Deal() {}
 
-    public static int tiles(int mode, int level) {
-        if (mode == 0) return 54;
-        if (mode == 2) return 240;
-        if (level == 1) return 72;
-        if (level == 2) return 108;
-        if (level == 3) return 144;
-        return 162 + ((level - 4) % 3) * 18;
+    public static Round create(long seed, int[] tiles, int previousPattern) {
+        return create(seed, tiles, previousPattern, null);
     }
 
-    public static int kinds(int mode, int level) {
-        if (mode == 0) return 7;
-        if (mode == 2) return 18;
-        return level >= 5 ? 16 : 7 + level * 2;
-    }
-
-    public static Round create(long seed, int level, int mode, int[] pool, int previousPattern) {
-        return create(seed, level, mode, pool, previousPattern, null);
-    }
-
-    // The optional witness is only used by the JVM test suite.
-    static Round create(long seed, int level, int mode, int[] pool, int previousPattern, List<Integer> witness) {
-        if (level < 1 || mode < 0 || mode >= MODES.length || pool.length == 0)
-            throw new IllegalArgumentException("Invalid new round");
+    // Tests can replay the construction route. It is never stored in the game or save file.
+    static Round create(long seed, int[] tiles, int previousPattern, List<Integer> witness) {
+        TileSet.validate(tiles);
+        if (previousPattern < -1 || previousPattern >= PATTERNS.length)
+            throw new IllegalArgumentException("Unknown previous pattern");
         Random random = new Random(seed);
         int pattern = random.nextInt(PATTERNS.length - (previousPattern < 0 ? 0 : 1));
         if (previousPattern >= 0 && pattern >= previousPattern) pattern++;
-        int n = tiles(mode, level);
-        Round board = new Round(arrange(random, pattern, n), mode, pattern, seed, level);
+        Round board = new Round(arrange(random, pattern, TOTAL), pattern, seed);
         int[] order = removalOrder(board, random);
-        int[] icons = pool.clone();
-        int types = Math.min(kinds(mode, level), icons.length);
-        // Sample without replacement. Every selected type occurs if it fits this difficulty.
-        for (int i = 0; i < types; i++) {
-            int j = i + random.nextInt(icons.length - i);
-            int tmp = icons[i];
-            icons[i] = icons[j];
-            icons[j] = tmp;
-        }
-        List<Integer> groups = new ArrayList<>();
-        for (int i = 0; i < n / 3; i++) groups.add(icons[i % types]);
-        List<Integer> sequence = weave(groups, mode == 0 ? 4 : mode == 1 && level <= 2 ? 5 : 6, random);
-        for (int i = 0; i < n; i++) {
+        List<Integer> groups = new ArrayList<>(TOTAL / 3);
+        for (int face : tiles)
+            for (int n = 0; n < COPIES / 3; n++) groups.add(face);
+        List<Integer> sequence = weave(groups, Round.CAPACITY - 1, random);
+        for (int i = 0; i < TOTAL; i++) {
             board.faces[order[i]] = sequence.get(i);
             if (witness != null) witness.add(order[i]);
         }
@@ -101,10 +80,10 @@ public final class Deal {
         // A fan is an independent face-down pile. Its true footprint never crosses the centre.
         List<Integer> corners = new ArrayList<>(Arrays.asList(0, 1, 2, 3));
         Collections.shuffle(corners, rnd);
-        int piles = count <= 72 ? 2 + rnd.nextInt(2) : 2 + rnd.nextInt(3);
-        int fanSize = Math.max(3, count / (6 * piles)) + rnd.nextInt(2);
+        int piles = 4;
+        int fanSize = 10 + rnd.nextInt(4);
         int centre = count - piles * fanSize;
-        int layers = Math.max(3, (centre + 13) / (18 + rnd.nextInt(4)));
+        int layers = 13 + rnd.nextInt(3);
         List<Round.Place> result = new ArrayList<>(count);
         boolean transpose = rnd.nextBoolean();
         int flip = rnd.nextBoolean() ? 1 : -1;
@@ -176,8 +155,7 @@ public final class Deal {
         int[] order = new int[b.remaining()];
         int recent = 0;
         for (int k = 0; k < order.length; k++) {
-            int depthBias = b.mode == 0 ? 16 : b.mode == 2 ? 66 : 36;
-            boolean follow = recent > 0 && rnd.nextInt(100) < depthBias;
+            boolean follow = recent > 0 && rnd.nextInt(100) < 70;
             int chosen = follow ? open.size() - 1 - rnd.nextInt(recent) : rnd.nextInt(open.size());
             int id = open.remove(chosen);
             order[k] = id;

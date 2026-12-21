@@ -65,8 +65,8 @@ final class BoardScene {
 
     private void header(Round b) {
         v.icon("home", "回到牧场，保留本局", 39, 36, "house", () -> v.show(HOME));
-        v.icon("settings", "设置和换一局", WIDTH - 39, 36, "gear", () -> v.popup(SETTINGS));
-        u.outline("第 " + b.level + " 关", CX, 28, 31, BROWN, CREAM, 5);
+        v.icon("settings", "设置和新开一局", WIDTH - 39, 36, "gear", () -> v.popup(SETTINGS));
+        u.outline(Deal.PATTERNS[b.pattern], CX, 28, 31, BROWN, CREAM, 5);
         float y = 65;
         u.box(CX, y + 2, 185, 23, 12, SHADOW);
         u.box(CX, y, 185, 23, 12, CREAM);
@@ -171,8 +171,8 @@ final class BoardScene {
             int n = b.slots.size();
             if (n >= 6) hint = "只剩一格，留意能凑成三张的牌";
             else if (n == 5) hint = "还剩两格";
-            else if (b.level == 1 && b.cleared() < 9) hint = "点亮色砖块，凑齐 3 张相同的就消除";
-            else hint = Deal.PATTERNS[b.pattern] + "   ·   " + Deal.MODES[b.mode];
+            else if (b.cleared() < 9) hint = "点亮色砖块，凑齐 3 张相同的就消除";
+            else hint = "还差 " + (b.total() - b.cleared()) / 3 + " 组";
             int text = n >= 5 ? 0xff96402c : 0xff516238;
             u.box(CX, reserveY + 4, Math.min(337, hint.length() * 14 + 36), 31, 16,
                     n >= 5 ? 0xffffe3b0 : 0x94f8ffdb);
@@ -332,7 +332,7 @@ final class BoardScene {
 
     private void use(int tool) {
         Round b = p.active();
-        if (!b.available(tool)) { v.note("这个道具本关已用完"); return; }
+        if (!b.available(tool)) { v.note("这个道具本局已用完"); return; }
         if (!b.use(tool)) {
             v.note(tool == Round.UNDO ? "刚拿过一张牌才能撤回" : tool == Round.MOVE_OUT ? "牌槽里还没有砖块" : "当前没有可交换的牌");
             return;
@@ -358,7 +358,7 @@ final class BoardScene {
         } else {
             u.fit(Deal.PATTERNS[b.pattern] + "　已消除 " + b.cleared() + " / " + b.total(), CX, cy, 16, PINE, 277);
         }
-        v.button("again", "换一局", CX, cy + 65, 255, 54, v::start);
+        v.button("again", "新开一局", CX, cy + 65, 255, 54, v::start);
         v.chip("home", "回到牧场", CX, cy + 132, 157, 40, 0, () -> v.show(HOME));
     }
 }

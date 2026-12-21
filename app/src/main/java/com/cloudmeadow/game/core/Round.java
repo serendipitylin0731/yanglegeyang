@@ -30,10 +30,8 @@ public final class Round {
         }
     }
 
-    public final int mode;
     public final int pattern;
     public final long seed;
-    public final int level;
     private final Place[] places;
     final int[] faces;
     final boolean[] onBoard;
@@ -58,11 +56,9 @@ public final class Round {
         }
     }
 
-    Round(Place[] places, int mode, int pattern, long seed, int level) {
-        this.mode = mode;
+    Round(Place[] places, int pattern, long seed) {
         this.pattern = pattern;
         this.seed = seed;
-        this.level = level;
         this.places = places;
         int n = places.length;
         faces = new int[n];
@@ -168,8 +164,6 @@ public final class Round {
     }
 
     public void write(DataOutput out) throws IOException {
-        out.writeInt(level);
-        out.writeByte(mode);
         out.writeByte(pattern);
         out.writeLong(seed);
         out.writeByte(tools);
@@ -210,21 +204,22 @@ public final class Round {
     }
 
     public static Round read(DataInput in, int faceCount) throws IOException {
-        int level = in.readInt(), mode = in.readUnsignedByte(), pattern = in.readUnsignedByte();
+        int pattern = in.readUnsignedByte();
         long seed = in.readLong();
         int tools = in.readUnsignedByte(), n = in.readUnsignedShort();
-        if (n < 3 || n > MAX_CARDS || n % 3 != 0 || tools > 7 || mode > 2
-                || level < 1 || pattern >= Deal.PATTERNS.length) throw new IOException("Invalid game");
+        if (n < 3 || n > MAX_CARDS || n % 3 != 0 || tools > 7
+                || pattern >= Deal.PATTERNS.length) throw new IOException("Invalid game");
         Place[] places = new Place[n];
         int[] kinds = new int[n];
         boolean[] active = new boolean[n];
         for (int i = 0; i < n; i++) {
             places[i] = new Place(in.readShort(), in.readShort(), in.readUnsignedByte(), in.readUnsignedByte());
+            if (places[i].pile > 4) throw new IOException("Invalid pile");
             kinds[i] = in.readInt();
             if (kinds[i] < 0 || kinds[i] >= faceCount) throw new IOException("Missing tile");
             active[i] = in.readBoolean();
         }
-        Round r = new Round(places, mode, pattern, seed, level);
+        Round r = new Round(places, pattern, seed);
         r.tools = tools;
         System.arraycopy(kinds, 0, r.faces, 0, n);
         System.arraycopy(active, 0, r.onBoard, 0, n);

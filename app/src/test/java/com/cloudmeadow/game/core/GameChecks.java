@@ -11,7 +11,7 @@ import java.util.TreeMap;
 
 /** Run with tools/test.sh. No Android runtime or network dependency. */
 public final class GameChecks {
-    private static final int[] ALL = ids(128);
+    private static final int[] FIRST = ids(Deal.KINDS);
     private static final Random RANDOM = new Random(20261221);
     private static int matchedInLastSlot;
 
@@ -50,28 +50,31 @@ public final class GameChecks {
     private static void proveDeals(int trials) {
         int prev = -1, moves = 0;
         Set<Integer> silhouettes = new HashSet<>();
-        int[] openSum = new int[3], count = new int[3], peak = new int[3];
+        int openSum = 0, peak = 0;
         for (int i = 0; i < trials; i++) {
-            int mode = i % 3, level = 1 + i / 3 % 7;
-            int[] pool = i % 5 == 0 ? ids(1 + i % 22) : ALL;
+            int[] pool = ids(Deal.KINDS);
+            // Cross-theme choices, including the last tile in the library.
+            for (int j = 0; j < pool.length; j++) pool[j] = (i + 49 * j) % 736;
             List<Integer> path = new ArrayList<>();
-            Round b = Deal.create(RANDOM.nextLong(), level, mode, pool, prev, path);
+            Round b = Deal.create(RANDOM.nextLong(), pool, prev, path);
             check(prev != b.pattern, "repeated pattern");
             prev = b.pattern;
             silhouettes.add(prev);
-            check(b.total() == Deal.tiles(mode, level), "size");
-            int[] totals = new int[pool.length];
+            check(b.total() == 270 && path.size() == 270, "size");
+            int[] totals = new int[736], piles = new int[5];
             int kinds = 0;
             for (int id = 0; id < b.total(); id++) {
                 totals[b.face(id)]++;
-                if (b.exposed(id)) openSum[mode]++;
+                piles[b.place(id).pile]++;
+                if (b.exposed(id)) openSum++;
             }
             for (int n : totals) {
                 check(n % 3 == 0, "unbalanced card counts");
                 if (n > 0) kinds++;
             }
-            check(kinds == Math.min(pool.length, Deal.kinds(mode, level)), "chosen pool");
-            count[mode]++;
+            check(kinds == 15, "wrong number of faces");
+            for (int face : pool) check(totals[face] == 18, "wrong copy count");
+            for (int n : piles) check(n > 0, "missing pile");
             geometry(b);
             for (int id : path) {
                 int before = b.slots.size();
@@ -79,7 +82,7 @@ public final class GameChecks {
                 check(!b.pick(id), "duplicate pick");
                 check(!b.full(), "witness overflows tray");
                 if (before == 6 && b.slots.size() == 4) matchedInLastSlot++;
-                peak[mode] = Math.max(peak[mode], b.slots.size());
+                peak = Math.max(peak, b.slots.size());
                 moves++;
             }
             check(b.won() && b.slots.isEmpty() && b.parked.isEmpty() && b.remaining() == 0, "not solved");
@@ -87,9 +90,8 @@ public final class GameChecks {
         check(matchedInLastSlot > 0, "did not exercise 7th-slot resolution");
         check(silhouettes.size() == Deal.PATTERNS.length, "pattern diversity");
         System.out.println("Solved " + trials + " dealt games without props, " + moves + " moves. "
-                + matchedInLastSlot + " last-slot clears. Peak tray " + Arrays.toString(peak));
-        for (int i = 0; i < 3; i++)
-            System.out.println(Deal.MODES[i] + " average open cards " + (openSum[i] * 10 / count[i]) / 10.0);
+                + matchedInLastSlot + " last-slot clears. Peak tray " + peak);
+        System.out.println("Average open cards " + (openSum * 10 / trials) / 10.0);
     }
 
     private static Player restore(Player p, int skins) throws IOException {
@@ -123,8 +125,7 @@ public final class GameChecks {
         int failures = 0, undos = 0, shelfUndos = 0, swaps = 0;
         for (int i = 0; i < 400; i++) {
             Player p = new Player(18, 128, RANDOM);
-            p.select(ALL);
-            p.mode = i % 3;
+            p.select(FIRST);
             p.start();
             Round b = p.active();
             check(!b.use(Round.UNDO) && !b.use(Round.MOVE_OUT), "wasted prop");
@@ -178,31 +179,35 @@ public final class GameChecks {
 
     private static void checkRewards() throws IOException {
         Player p = new Player(3, 128, RANDOM);
-        p.select(new int[]{119});
-        p.mode = 0;
+        int[] faces = FIRST.clone();
+        faces[7] = 119;
+        p.select(faces);
+        int previous = -1;
         int[] expected = new int[37];
         List<Integer> order = new ArrayList<>();
         for (int win = 1; win <= 150; win++) {
-            if (win == 4) p.expand(expected.length);
+            if (win == 4) p.expand(expected.length, 128);
             int all = win < 4 ? 3 : expected.length;
             int[] groups = ids(all);
             if (all > 3) for (int i = 3; i < all; i++) groups[i] = i % 3;
             p.appearances(groups);
             p.start();
             Round b = p.active();
-            check(b.level == win, "progress");
-            int first = pickOpen(b, false);
-            check(b.face(first) == 119, "ignored selected face");
-            p.pick(first);
-            p.pick(pickOpen(b, false));
-            int third = pickOpen(b, false);
-            check(p.pick(third) && b.slots.isEmpty(), "triple");
-            check(b.use(Round.UNDO) && b.slots.size() == 2 && b.exposed(third), "undo match");
-            if (win % 4 == 0) check(b.use(Round.MOVE_OUT), "small hand reserve");
-            check(!b.use(Round.SHUFFLE), "one-kind shuffle");
-            while (b.remaining() > 0) check(p.pick(pickOpen(b, false)), "win route");
-            if (!b.parked.isEmpty()) check(!p.pending(), "premature win");
-            while (!b.parked.isEmpty()) check(p.pick(b.parked.get(0)), "play parked cards");
+            check(b.total() == 270 && b.pattern != previous && p.canContinue(), "fixed game rules");
+            List<Integer> path = new ArrayList<>();
+            Deal.create(b.seed, p.pool(), previous, path);
+            previous = b.pattern;
+            boolean checkedUndo = false;
+            for (int card : path) {
+                int old = b.cleared();
+                check(p.pick(card), "reward route");
+                if (!checkedUndo && b.cleared() > old) {
+                    check(b.use(Round.UNDO) && b.cleared() == old && b.exposed(card), "undo match");
+                    check(p.pick(card) && b.cleared() == old + 3, "redo match");
+                    checkedUndo = true;
+                }
+            }
+            check(!p.canContinue() && checkedUndo, "reward state");
             check(b.won() && p.pending() && !p.start(), "lost pending reward");
             int[] choices = {p.candidate(0),p.candidate(1),p.candidate(2)};
             check(choices[0] != choices[1] && choices[0] != choices[2] && choices[1] != choices[2], "duplicate option");
@@ -229,8 +234,51 @@ public final class GameChecks {
         System.out.println("150 consecutive adoptions with relaunches and an expanded skin library.");
     }
 
+    private static void checkSetsAndSaves() throws IOException {
+        Player p = new Player(5, 128, RANDOM);
+        check(!p.canContinue() && p.music && p.sound, "fresh profile");
+        check(Arrays.equals(p.pool(), FIRST), "starter tiles");
+        for (int[] invalid : new int[][]{ids(14), ids(16), new int[15], ids(0)}) {
+            try {
+                p.select(invalid);
+                throw new AssertionError("invalid set allowed");
+            } catch (IllegalArgumentException expected) { /* expected */ }
+        }
+        TileSet editor = new TileSet(FIRST);
+        check(editor.replace(2, 119) && editor.replace(0, 55), "cross-theme selection");
+        check(editor.replace(0, 119) && editor.at(2) == 55, "duplicate must swap");
+        editor.undo();
+        check(editor.at(0) == 55 && editor.at(2) == 119, "edit undo");
+        check(!editor.replace(-1, 47) && !editor.replace(0, 55), "invalid or redundant edit");
+        check(Arrays.equals(TileSet.complete(ids(48)), FIRST), "large legacy set");
+        check(Arrays.equals(TileSet.complete(new int[]{1, 96}), new int[]{1,96,0,2,3,4,5,6,7,8,9,10,11,12,13}),
+                "small legacy set");
+        p.select(editor.tiles());
+        p.music = false;
+        p = restore(p, 5);
+        check(Arrays.equals(p.pool(), editor.tiles()) && !p.music && p.sound, "saved order and music");
+        check(p.start(), "new challenge");
+        Round b = p.active();
+        check(p.pick(pickOpen(b, false)), "before editing");
+        check(b.use(Round.MOVE_OUT), "save a reserve");
+        check(p.pick(pickOpen(b, false)), "before pause");
+        p.select(FIRST);
+        p = restore(p, 5);
+        check(p.canContinue() && p.active().seed == b.seed && p.active().total() == b.total(), "resume old deal");
+        check(Arrays.equals(b.faces, p.active().faces) && b.slots.equals(p.active().slots)
+                && b.parked.equals(p.active().parked) && p.active().lastPick() == b.lastPick(), "partial game changed");
+        check(!p.active().available(Round.MOVE_OUT) && p.active().use(Round.UNDO), "restored props");
+        while (!p.active().full()) check(p.pick(pickOpen(p.active(), true)), "fill hand");
+        check(!p.canContinue(), "lost game without rescue");
+        check(p.start() && boardCounts(p.active()).keySet().equals(new java.util.TreeSet<>(Arrays.asList(
+                0,1,2,3,4,5,6,7,8,9,10,11,12,13,14))), "new set not applied");
+        System.out.println("Saved selection order, independent music, unchanged current board and tool history.");
+    }
+
     public static void main(String[] args) throws Exception {
         proveDeals(args.length == 0 ? 3000 : Integer.parseInt(args[0]));
+        LegacyChecks.run();
+        checkSetsAndSaves();
         checkTools();
         checkRewards();
         System.out.println("OK");
