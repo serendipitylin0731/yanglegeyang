@@ -96,9 +96,15 @@ final class BoardScene {
     }
 
     void card(int type, float x, float y, float width) {
+        card(type, x, y, width, false);
+    }
+
+    private void card(int type, float x, float y, float width, boolean blocked) {
         float height = width * 1.125f;
         float cy = y + width * .0625f;
         u.image(art.block, x, cy, width, height, 255);
+        // Shade only the base. The artwork always goes on top, at full opacity.
+        if (blocked) u.image(art.shade, x, cy, width, height, 255);
         if (type >= art.baseTiles()) {
             u.image(art.tile(type), x, y, width * .80f);
         } else {
@@ -106,49 +112,38 @@ final class BoardScene {
         }
     }
 
-    // No face ID is passed here. Even a single remaining blocker keeps the entire
-    // image hidden, including during the deal, a shuffle or a blocked tap.
-    private void back(float x, float y, float size) {
-        u.image(art.block, x, y + size * .0625f, size, size * 1.125f, 255);
-        u.box(x, y, size * .93f, size * .93f, size * .072f, 0xff91b56d);
-        u.border(x, y, size * .81f, size * .81f, size * .052f, 0xffc4dd93, size * .026f);
-    }
-
     private void layout(Round b) {
         long dt = v.now - start;
-        boolean opening = dt < 365 && !p.reducedMotion;
+        boolean opening = dt < 300 && !p.reducedMotion;
         long mix = v.now - mixTime;
         boolean mixing = mix < 325 && !p.reducedMotion;
         int[] left = new int[5];
         for (int i = 0; i < b.total(); i++) if (b.present(i)) left[b.place(i).pile]++;
-        // Skip faces hidden by a later tile at exactly the same point.
+        // Transform each stack together so dealing never exposes a lower layer first.
+        float scale = 1, lift = 0;
+        if (opening) {
+            float t = 1 - Math.max(0, dt / 300f);
+            scale -= .10f * t * t;
+            lift = 25 * t * t;
+            v.animateFrame();
+        }
+        if (mixing) {
+            scale *= 1 - .27f * (float) Math.sin(mix * Math.PI / 325f);
+            v.animateFrame();
+        }
+        // Paint every card on the board, in physical order from bottom to top.
         for (int i = 0; i < b.total(); i++) {
-            if (!b.present(i) || b.buried(i)) continue;
+            if (!b.present(i)) continue;
             Round.Place pt = b.place(i);
-            float x = x(pt), y = y(pt), size = step - .45f;
-            if (opening) {
-                float k = Math.min(1, Math.max(0, (dt - i * 145f / b.total()) / 210f));
-                if (k == 0) { v.animateFrame(); continue; }
-                y -= 25 * (1 - k) * (1 - k);
-                size *= .76f + .24f * k;
-                v.animateFrame();
-            }
-            if (mixing) {
-                float t = (float) Math.sin(mix * Math.PI / 325f);
-                x = x * (1 - .45f * t) + CX * .45f * t;
-                y = y * (1 - .45f * t) + mid * .45f * t;
-                size *= 1 - .17f * t;
-                v.animateFrame();
-            }
+            float x = CX + (x(pt) - CX) * scale, y = mid + (y(pt) - mid) * scale - lift;
+            float size = step * scale;
             if (i == flashId && v.now - flashTime < 260 && !p.reducedMotion) {
                 x += Math.sin((v.now - flashTime) * .09f) * 2.1f;
                 v.animateFrame();
             }
-            if (!b.exposed(i)) {
-                back(x, y, size);
-                continue;
-            }
-            card(b.face(i), x, y, size);
+            boolean open = b.exposed(i);
+            card(b.face(i), x, y, size, !open);
+            if (!open) continue;
             if (pt.pile != 0 && left[pt.pile] > 1) {
                 u.badge(Integer.toString(left[pt.pile]), x + (x < CX ? -1 : 1) * size * .37f,
                         y - .42f * size, 9.1f, 0xff53754a);
@@ -156,7 +151,7 @@ final class BoardScene {
             final int id = i;
             final float fromX = x, fromY = y;
             v.target("tile-" + id, art.tileName(b.face(i)) + (pt.pile > 0 ? "，牌堆剩余 " + left[pt.pile] + " 张" : ""),
-                    x, y + step * .025f, step, step, () -> pick(id, fromX, fromY));
+                    x, y + size * .025f, size, size, () -> pick(id, fromX, fromY));
         }
     }
 

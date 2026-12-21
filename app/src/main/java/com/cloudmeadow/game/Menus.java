@@ -71,7 +71,7 @@ final class Menus {
     private void help() {
         float top = panel("怎么玩", 548);
         for (int i = 0; i < 3; i++) v.board.card(1, CX + (i - 1) * 54, top + 98, 45);
-        u.strong("移开所有压牌，绿色牌背才会翻开", CX, top + 153, 15, BROWN);
+        u.strong("先拿上层的牌，底下的牌会逐渐露出", CX, top + 153, 15, BROWN);
         u.text("点亮色牌，凑齐三个相同图案自动消除", CX, top + 181, 15, DARK);
         u.text("七格装满时，可以用剩下的道具自救", CX, top + 208, 15, DARK);
         u.box(CX, top + 321, 314, 164, 18, 0xfffff0cd);

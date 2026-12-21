@@ -5,6 +5,9 @@ import android.app.Instrumentation;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.media.MediaPlayer;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -619,9 +622,35 @@ public final class GameInstrumentation extends Instrumentation {
         snapshot("by-skin");
     }
 
-    private void checkSurface(Bitmap changed) {
+    /** Inspect actual Canvas draws before higher tiles overpaint lower ones. */
+    private final class BoardCanvas extends Canvas {
+        private final Round board;
+        private int next, faces;
+        private boolean base;
+        BoardCanvas(Round r) { super(screen); board = r; }
+
+        @Override public void drawBitmap(Bitmap image, Rect src, RectF dst, Paint paint) {
+            if (faces < board.remaining()) {
+                if (image == game.art.block) {
+                    check(!base, "base without artwork");
+                    base = true;
+                } else if (base && image != game.art.shade) {
+                    while (next < board.total() && !board.present(next)) next++;
+                    check(image == game.art.tile(board.face(next++)) && paint.getAlpha() == 255,
+                            "changed face or draw order");
+                    faces++;
+                    base = false;
+                }
+            }
+            super.drawBitmap(image, src, dst, paint);
+        }
+    }
+
+    private void checkSurface() {
         Round r = player.active();
-        game.draw(canvas);
+        BoardCanvas trace = new BoardCanvas(r);
+        game.draw(trace);
+        check(trace.faces == r.remaining(), "missing face");
         for (int id = 0; id < r.total(); id++) {
             MeadowView.Target t = game.find("tile-" + id);
             check((t != null) == r.exposed(id), "hidden or missing target in " + r.pattern);
@@ -629,12 +658,9 @@ public final class GameInstrumentation extends Instrumentation {
             check(t.area.left > 0 && t.area.right < Ink.WIDTH && t.area.top > 86
                     && t.area.bottom < game.board.messageY() - 22, "outside play area " + r.pattern);
         }
-        TestPath.changeCoveredFaces(r, () -> game.draw(new Canvas(changed)));
-        check(screen.sameAs(changed), "covered artwork visible in " + r.pattern);
     }
 
     private void layouts() throws Exception {
-        Bitmap changed = Bitmap.createBitmap(screen.getWidth(), screen.getHeight(), screen.getConfig());
         boolean[] seen = new boolean[Deal.PATTERNS.length];
         int unique = 0;
         onUi(() -> {
@@ -649,7 +675,7 @@ public final class GameInstrumentation extends Instrumentation {
                 check(player.start(), "start surface");
                 game.board.newRound();
                 game.show(GAME);
-                checkSurface(changed);
+                checkSurface();
             });
             Round r = player.active();
             if (seen[r.pattern]) continue;
@@ -659,15 +685,38 @@ public final class GameInstrumentation extends Instrumentation {
             List<Integer> path = TestPath.route(r, player.pool(), -1);
             onUi(() -> {
                 for (int i = 0; i < 135; i++) check(player.pick(path.get(i)), "halfway move");
-                checkSurface(changed);
+                checkSurface();
                 check(r.use(Round.UNDO), "undo reveal");
-                checkSurface(changed);
+                checkSurface();
                 check(r.use(Round.SHUFFLE), "shuffle halfway");
-                checkSurface(changed);
+                checkSurface();
             });
         }
         check(unique == seen.length, "missing motifs");
+        checkPartialReveal();
+    }
+
+    private void checkPartialReveal() throws Exception {
+        onUi(game::start);
+        Round r = player.active();
+        int[] seam = TestPath.seam(r);
+        int lower = seam[0];
+        snapshot("seam-before");
+        for (int i = 1; i < seam.length - 1; i++) tap("tile-" + seam[i]);
+        snapshot("seam-partial");
+        check(r.covers(lower) == 1 && game.find("tile-" + lower) == null, "premature tap");
+        Bitmap changed = Bitmap.createBitmap(screen.getWidth(), screen.getHeight(), screen.getConfig());
+        onUi(() -> {
+            TestPath.withAlternateFace(r, lower, () -> game.draw(new Canvas(changed)));
+            check(!screen.sameAs(changed), "partly visible artwork replaced or hidden");
+        });
         changed.recycle();
+        tap("tile-" + seam[seam.length - 1]);
+        snapshot("seam-open");
+        check(r.exposed(lower) && game.find("tile-" + lower) != null, "missing revealed tile");
+        tap("tool-2");
+        snapshot("seam-undo");
+        check(!r.exposed(lower) && game.find("tile-" + lower) == null, "undo failed to restore cover");
     }
 
     private void music() throws Exception {

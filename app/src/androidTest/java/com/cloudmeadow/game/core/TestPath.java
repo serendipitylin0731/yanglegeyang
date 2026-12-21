@@ -13,14 +13,39 @@ public final class TestPath {
         return ids;
     }
 
-    public static void changeCoveredFaces(Round round, Runnable render) {
-        int[] original = round.faces.clone();
+    /** A tile and the two to four playable tiles that together cover its whole face. */
+    public static int[] seam(Round round) {
+        int[] best = null;
+        for (int i = 0; i < round.total(); i++) {
+            Round.Place lower = round.place(i);
+            int n = round.covers(i);
+            if (lower.pile != 0 || n < 2 || n > 4) continue;
+            int[] ids = new int[n + 1];
+            ids[0] = i;
+            int area = 0, count = 0;
+            for (int j = i + 1; j < round.total(); j++) {
+                Round.Place upper = round.place(j);
+                if (!round.exposed(j) || !upper.covers(lower)) continue;
+                ids[++count] = j;
+                area += (Round.UNIT - Math.abs(upper.x - lower.x))
+                        * (Round.UNIT - Math.abs(upper.y - lower.y));
+            }
+            if (count == n && area == Round.UNIT * Round.UNIT) {
+                best = ids;
+                if (n == 2) break;
+            }
+        }
+        if (best == null) throw new AssertionError("No seam");
+        return best;
+    }
+
+    public static void withAlternateFace(Round round, int id, Runnable render) {
+        int original = round.faces[id];
         try {
-            for (int i = 0; i < round.total(); i++) if (round.present(i) && !round.exposed(i))
-                round.faces[i] = (original[i] + 1) % Deal.KINDS;
+            round.faces[id] = original == 0 ? 12 : 0;
             render.run();
         } finally {
-            System.arraycopy(original, 0, round.faces, 0, original.length);
+            round.faces[id] = original;
         }
     }
 }

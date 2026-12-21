@@ -29,7 +29,6 @@ public final class GameChecks {
         for (int i = 0; i < r.total(); i++) if (r.present(i)) {
             Round.Place p = r.place(i);
             int higher = 0;
-            boolean buried = false;
             for (int j = 0; j < r.total(); j++) if (r.present(j) && j != i) {
                 Round.Place q = r.place(j);
                 int overlapX = Round.UNIT - Math.abs(p.x - q.x);
@@ -37,26 +36,32 @@ public final class GameChecks {
                 if (overlapX > 0 && overlapY > 0) {
                     check(p.pile == q.pile, "independent piles overlap");
                     check(p.layer != q.layer, "same layer overlap");
-                    check(overlapX >= 3 && overlapY >= 3, "invisible sliver of overlap");
+                    check(overlapX >= 2 && overlapY >= 2, "invisible sliver of overlap");
                     if (q.layer > p.layer) {
                         check(j > i, "bad paint order");
-                        if (p.x == q.x && p.y == q.y) buried = true;
                         higher++;
                     }
                 }
             }
             check(higher == r.covers(i), "cover count");
-            check(buried == r.buried(i), "wrong coincident tile");
             if (higher == 0) open++;
             else check(!r.pick(i), "tap passed through an upper tile");
         }
         check(r.remaining() == 0 || open > 0, "no available card");
     }
 
+    private static int overlap(Round.Place a, Round.Place b) {
+        int w = Math.max(0, Round.UNIT - Math.abs(a.x - b.x));
+        int h = Math.max(0, Round.UNIT - Math.abs(a.y - b.y));
+        return w * h;
+    }
+
     private static void proveDeals(int trials) {
         int prev = -1, moves = 0;
         long unused = Deal.ALL;
-        int openSum = 0, peak = 0, aligned = 0, main = 0;
+        int openSum = 0, peak = 0;
+        long area = 0, capacity = 0, secondArea = 0, secondCapacity = 0;
+        int faceSize = Round.UNIT * Round.UNIT;
         int[] countByFans = new int[5];
         int minDepth = 1000, maxDepth = 0;
         for (int i = 0; i < trials; i++) {
@@ -72,7 +77,7 @@ public final class GameChecks {
             prev = b.pattern;
             check(b.total() == 270 && path.size() == 270, "size");
             int[] totals = new int[736], piles = new int[5];
-            int kinds = 0, depth = 0, coreOpen = 0, piledOpen = 0, stacked = 0;
+            int kinds = 0, depth = 0, coreOpen = 0, piledOpen = 0;
             for (int id = 0; id < b.total(); id++) {
                 totals[b.face(id)]++;
                 Round.Place place = b.place(id);
@@ -80,9 +85,9 @@ public final class GameChecks {
                 check(Math.abs(place.x) <= 84 && Math.abs(place.y) <= 96, "outside board bounds");
                 if (place.pile == 0) {
                     if (b.exposed(id)) coreOpen++;
-                    if (b.buried(id)) stacked++;
                     depth = Math.max(depth, place.layer + 1);
                 } else if (b.exposed(id)) piledOpen++;
+                else check(overlap(place, b.place(id + 1)) * 12 >= faceSize * 11, "fan too spread out");
                 if (b.exposed(id)) openSum++;
             }
             for (int n : totals) {
@@ -92,25 +97,31 @@ public final class GameChecks {
             check(kinds == 15, "wrong number of faces");
             for (int face : pool) check(totals[face] == 18, "wrong copy count");
             check(coreOpen >= 12 && coreOpen <= 23, "surface size");
-            int shared = 0, single = 0;
-            for (int id = 0; id < b.total(); id++) {
+            int seams = 0;
+            // Top faces have disjoint interiors. Adding their intersections
+            // measures the real area covered, independently of the renderer.
+            int firstTop = piles[0] - coreOpen;
+            for (int id = 0; id < firstTop; id++) {
                 Round.Place place = b.place(id);
-                if (place.pile != 0 || place.layer != depth - 2) continue;
+                int covered = 0;
+                for (int j = firstTop; j < piles[0]; j++) covered += overlap(place, b.place(j));
+                check(covered * 12 >= faceSize * 11 && covered <= faceSize, "lower tile too far out");
+                area += covered;
+                capacity += faceSize;
+                if (place.layer != depth - 2) continue;
                 int covers = b.covers(id);
                 check(covers >= 1 && covers <= 4, "uncovered or overloaded second layer");
-                if (covers == 1) single++;
-                else shared++;
+                if (covers > 1 && covered == faceSize) seams++;
+                secondArea += covered;
+                secondCapacity += faceSize;
             }
-            check(shared >= 6 && single >= 2 && single + shared >= coreOpen, "missing interlocking steps");
+            check(seams > 0, "no fully supported seam");
             check(piledOpen >= 2 && piledOpen <= 4, "fan count");
             for (int f = 1; f < piles.length; f++)
                 check(f <= piledOpen ? piles[f] >= 6 : piles[f] == 0, "missing fan");
             countByFans[piledOpen]++;
             minDepth = Math.min(depth, minDepth);
             maxDepth = Math.max(depth, maxDepth);
-            aligned += stacked;
-            main += piles[0];
-            check(stacked * 2 > piles[0], "not enough directly overlapping cards");
             geometry(b);
             for (int id : path) {
                 int before = b.slots.size();
@@ -128,8 +139,9 @@ public final class GameChecks {
         System.out.println("Solved " + trials + " dealt games without props, " + moves + " moves. "
                 + matchedInLastSlot + " last-slot clears. Peak tray " + peak);
         System.out.println("Average open cards " + (openSum * 10 / trials) / 10.0);
-        System.out.println("Main depth " + minDepth + ".." + maxDepth + ", aligned under another card "
-                + (1000L * aligned / main / 10.0) + "%, by fan count " + Arrays.toString(countByFans));
+        System.out.println("Main depth " + minDepth + ".." + maxDepth + ", coverage at deal "
+                + (1000L * area / capacity / 10.0) + "%, second layer "
+                + (1000L * secondArea / secondCapacity / 10.0) + "%, by fan count " + Arrays.toString(countByFans));
     }
 
     private static Player restore(Player p, int skins) throws IOException {
