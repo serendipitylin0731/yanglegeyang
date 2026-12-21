@@ -102,7 +102,7 @@ final class TileManager {
 
     void confirm() {
         float top = v.menus.panel("删除这张砖块？", 350);
-        v.board.card(deleting, CX, top + 108, 69, false);
+        v.board.card(deleting, CX, top + 108, 69);
         u.fit(Gallery.shortName(art.tileName(deleting), 17), CX, top + 175, 20, BROWN, 296);
         boolean selected = saved(deleting) || inDraft(deleting);
         u.fit(selected ? "搭配里的空位将用内置砖块补齐" : "将从砖块图鉴中移除这张砖块",
@@ -177,7 +177,7 @@ final class TileManager {
         String status = selected ? "已搭配" : draft ? "编辑中" : "";
         if (playing) status += status.isEmpty() ? "本局使用" : " · 本局使用";
         u.box(CX, y, 316, height, 15, status.isEmpty() ? 0xfffff0cf : 0xffe5f4c7);
-        v.board.card(id, 72, y - 3, Math.min(49, (height - 10) / 1.125f), false);
+        v.board.card(id, 72, y - 3, Math.min(49, (height - 10) / 1.125f));
         u.fit(Gallery.shortName(name, 8), 158, y - 11, 16, BROWN, 107);
         u.fit(status.isEmpty() ? "未使用" : status, 158, y + 13, 12.5f, status.isEmpty() ? MUTED : PINE, 108);
         u.chip(250, y - 1, 55, 34, "改名", 0);

@@ -29,18 +29,24 @@ public final class GameChecks {
         for (int i = 0; i < r.total(); i++) if (r.present(i)) {
             Round.Place p = r.place(i);
             int higher = 0;
+            boolean buried = false;
             for (int j = 0; j < r.total(); j++) if (r.present(j) && j != i) {
                 Round.Place q = r.place(j);
-                if (Math.abs(p.x - q.x) < 23 && Math.abs(p.y - q.y) < 23) {
+                int overlapX = Round.UNIT - Math.abs(p.x - q.x);
+                int overlapY = Round.UNIT - Math.abs(p.y - q.y);
+                if (overlapX > 0 && overlapY > 0) {
                     check(p.pile == q.pile, "independent piles overlap");
                     check(p.layer != q.layer, "same layer overlap");
+                    check(overlapX >= 3 && overlapY >= 3, "invisible sliver of overlap");
                     if (q.layer > p.layer) {
                         check(j > i, "bad paint order");
+                        if (p.x == q.x && p.y == q.y) buried = true;
                         higher++;
                     }
                 }
             }
             check(higher == r.covers(i), "cover count");
+            check(buried == r.buried(i), "wrong coincident tile");
             if (higher == 0) open++;
             else check(!r.pick(i), "tap passed through an upper tile");
         }
@@ -49,23 +55,34 @@ public final class GameChecks {
 
     private static void proveDeals(int trials) {
         int prev = -1, moves = 0;
-        Set<Integer> silhouettes = new HashSet<>();
-        int openSum = 0, peak = 0;
+        long unused = Deal.ALL;
+        int openSum = 0, peak = 0, aligned = 0, main = 0;
+        int[] countByFans = new int[5];
+        int minDepth = 1000, maxDepth = 0;
         for (int i = 0; i < trials; i++) {
             int[] pool = ids(Deal.KINDS);
             // Cross-theme choices, including the last tile in the library.
             for (int j = 0; j < pool.length; j++) pool[j] = (i + 49 * j) % 736;
             List<Integer> path = new ArrayList<>();
-            Round b = Deal.create(RANDOM.nextLong(), pool, prev, path);
+            if (unused == 0) unused = Deal.ALL;
+            int pattern = Deal.choose(RANDOM, unused, prev);
+            unused &= ~(1L << pattern);
+            Round b = Deal.build(RANDOM.nextLong(), pool, pattern, path);
             check(prev != b.pattern, "repeated pattern");
             prev = b.pattern;
-            silhouettes.add(prev);
             check(b.total() == 270 && path.size() == 270, "size");
             int[] totals = new int[736], piles = new int[5];
-            int kinds = 0;
+            int kinds = 0, depth = 0, coreOpen = 0, piledOpen = 0, stacked = 0;
             for (int id = 0; id < b.total(); id++) {
                 totals[b.face(id)]++;
-                piles[b.place(id).pile]++;
+                Round.Place place = b.place(id);
+                piles[place.pile]++;
+                check(Math.abs(place.x) <= 84 && Math.abs(place.y) <= 96, "outside board bounds");
+                if (place.pile == 0) {
+                    if (b.exposed(id)) coreOpen++;
+                    if (b.buried(id)) stacked++;
+                    depth = Math.max(depth, place.layer + 1);
+                } else if (b.exposed(id)) piledOpen++;
                 if (b.exposed(id)) openSum++;
             }
             for (int n : totals) {
@@ -74,7 +91,16 @@ public final class GameChecks {
             }
             check(kinds == 15, "wrong number of faces");
             for (int face : pool) check(totals[face] == 18, "wrong copy count");
-            for (int n : piles) check(n > 0, "missing pile");
+            check(coreOpen >= 12 && coreOpen <= 23, "surface size");
+            check(piledOpen >= 2 && piledOpen <= 4, "fan count");
+            for (int f = 1; f < piles.length; f++)
+                check(f <= piledOpen ? piles[f] >= 6 : piles[f] == 0, "missing fan");
+            countByFans[piledOpen]++;
+            minDepth = Math.min(depth, minDepth);
+            maxDepth = Math.max(depth, maxDepth);
+            aligned += stacked;
+            main += piles[0];
+            check(stacked * 2 > piles[0], "not enough directly overlapping cards");
             geometry(b);
             for (int id : path) {
                 int before = b.slots.size();
@@ -88,10 +114,12 @@ public final class GameChecks {
             check(b.won() && b.slots.isEmpty() && b.parked.isEmpty() && b.remaining() == 0, "not solved");
         }
         check(matchedInLastSlot > 0, "did not exercise 7th-slot resolution");
-        check(silhouettes.size() == Deal.PATTERNS.length, "pattern diversity");
+        check(countByFans[2] > 0 && countByFans[3] > 0 && countByFans[4] > 0, "missing fan arrangement");
         System.out.println("Solved " + trials + " dealt games without props, " + moves + " moves. "
                 + matchedInLastSlot + " last-slot clears. Peak tray " + peak);
         System.out.println("Average open cards " + (openSum * 10 / trials) / 10.0);
+        System.out.println("Main depth " + minDepth + ".." + maxDepth + ", aligned under another card "
+                + (1000L * aligned / main / 10.0) + "%, by fan count " + Arrays.toString(countByFans));
     }
 
     private static Player restore(Player p, int skins) throws IOException {
@@ -99,6 +127,43 @@ public final class GameChecks {
         Player copy = Player.decode(bytes, skins, 128);
         check(Arrays.equals(bytes, copy.encode()), "save not lossless");
         return copy;
+    }
+
+    // Encode only the playable outline, ignoring tower height, fan position and translation.
+    private static String outline(Round b, int symmetry) {
+        int[] points = new int[b.total()];
+        int count = 0;
+        for (int i = 0; i < b.total(); i++) if (b.exposed(i) && b.place(i).pile == 0) {
+            Round.Place p = b.place(i);
+            int x = (symmetry & 1) == 0 ? p.x : -p.x, y = (symmetry & 2) == 0 ? p.y : -p.y;
+            points[count++] = (symmetry & 4) == 0 ? x * 512 + y : y * 512 + x;
+        }
+        Arrays.sort(points, 0, count);
+        for (int i = count - 1; i >= 0; i--) points[i] -= points[0];
+        return Arrays.toString(Arrays.copyOf(points, count));
+    }
+
+    private static void checkPatternHistory() throws IOException {
+        Player p = new Player(5, 128, RANDOM);
+        int previous = -1;
+        check(Deal.PATTERNS.length == 48, "missing motifs");
+        Set<String> outlines = new HashSet<>();
+        for (int cycle = 0; cycle < 4; cycle++) {
+            Set<Integer> seen = new HashSet<>();
+            for (int i = 0; i < Deal.PATTERNS.length; i++) {
+                check(p.start(), "draw a motif");
+                Round b = p.active();
+                check(b.pattern != previous && seen.add(b.pattern), "motif repeated across restart");
+                if (cycle == 0) {
+                    check(!outlines.contains(outline(b, 0)), "rotated or mirrored copy " + b.pattern);
+                    for (int s = 0; s < 8; s++) outlines.add(outline(b, s));
+                }
+                previous = b.pattern;
+                p = restore(p, 5);
+                check(p.active().pattern == previous && p.active().seed == b.seed, "wrong resumed layout");
+            }
+        }
+        System.out.println("Four complete 48-layout cycles, restoring the save after every draw.");
     }
 
     private static int pickOpen(Round b, boolean preferUnique) {
@@ -195,7 +260,7 @@ public final class GameChecks {
             Round b = p.active();
             check(b.total() == 270 && b.pattern != previous && p.canContinue(), "fixed game rules");
             List<Integer> path = new ArrayList<>();
-            Deal.create(b.seed, p.pool(), previous, path);
+            Deal.build(b.seed, p.pool(), b.pattern, path);
             previous = b.pattern;
             boolean checkedUndo = false;
             for (int card : path) {
@@ -277,14 +342,12 @@ public final class GameChecks {
 
     private static void checkResults() throws IOException {
         Player p = new Player(20, 128, RANDOM);
-        int previous = -1;
         int[][] saved = new int[4][3];
         for (int i = 0; i < saved.length; i++) {
             check(p.start(), "start with unclaimed rewards");
             List<Integer> route = new ArrayList<>();
             Round b = p.active();
-            Deal.create(b.seed, p.pool(), previous, route);
-            previous = b.pattern;
+            Deal.build(b.seed, p.pool(), b.pattern, route);
             for (int id : route) check(p.pick(id), "finish game with previous rewards");
             check(!p.canContinue() && p.justWon() && p.unclaimed() == i + 1, "won is not resumable");
             for (int j = 0; j < 3; j++) saved[i][j] = p.candidate(j);
@@ -363,6 +426,7 @@ public final class GameChecks {
 
     public static void main(String[] args) throws Exception {
         proveDeals(args.length == 0 ? 3000 : Integer.parseInt(args[0]));
+        checkPatternHistory();
         LegacyChecks.run();
         checkSetsAndSaves();
         checkTools();

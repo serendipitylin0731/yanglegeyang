@@ -95,11 +95,11 @@ final class Pasture {
             } else if (i == 1) {
                 u.c.save();
                 u.c.rotate(-11, x-10, picY);
-                v.board.card(selected[0], x - 9, picY, height * .47f, false);
+                v.board.card(selected[0], x - 9, picY, height * .47f);
                 u.c.restore();
                 u.c.save();
                 u.c.rotate(9, x+11, picY);
-                v.board.card(selected[Math.min(selected.length-1,1)], x + 9, picY+2, height * .46f, false);
+                v.board.card(selected[Math.min(selected.length-1,1)], x + 9, picY+2, height * .46f);
                 u.c.restore();
             } else {
                 u.image(art.skin(p.buddy), x, picY, height * .75f);

@@ -151,7 +151,7 @@ final class TileEditor {
                 u.box(x, y, STEP - 3, rowHeight - 1, 12, focus ? 0xffffdf6a : 0xffd9edb3);
                 u.border(x, y, STEP - 4, rowHeight - 2, 12, focus ? 0xffdf8521 : JADE, 2.2f);
             }
-            v.board.card(tile, x, y - size * .0625f, size, false);
+            v.board.card(tile, x, y - size * .0625f, size);
             final int slot = i;
             v.target("slot-" + i, "搭配第 " + (i + 1) + " 格，" + art.tileName(tile)
                     + (focus ? "，选中" : ""), x, y, STEP, rowHeight, () -> tapSlot(slot));
@@ -199,7 +199,7 @@ final class TileEditor {
             u.box(x, y, 83, h, 13, focus ? 0xffffeb92 : inSlot >= 0 ? 0xffe7fac8 : 0xf7fffde9);
             u.border(x, y, 83, h, 13, focus ? 0xffcc7619 : inSlot >= 0 ? 0xff589356 : 0xffadac69,
                     focus ? 2.6f : 1.4f);
-            v.board.card(id, x, y - (labels ? 8.5f : 0) - side * .0625f, side, false);
+            v.board.card(id, x, y - (labels ? 8.5f : 0) - side * .0625f, side);
             if (labels) u.fit(Gallery.shortName(art.tileName(id), 6), x, y + h / 2 - 10, 13, BROWN, 75);
             if (inSlot >= 0) {
                 float badgeY = y - h / 2 + 10;
@@ -215,7 +215,7 @@ final class TileEditor {
     private void floatingTile() {
         float x = Math.min(WIDTH - 35, Math.max(35, dragX)), y = Math.max(34, dragY - 52);
         u.box(x, y + 7, 63, 66, 10, 0x54362713);
-        v.board.card(source, x, y - 4, 60, false);
+        v.board.card(source, x, y - 4, 60);
         u.dot(dragX, dragY, 10, 0x85ffffff);
         u.dot(dragX, dragY, 6, over >= 0 ? JADE : BROWN);
     }

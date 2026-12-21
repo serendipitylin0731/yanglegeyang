@@ -12,6 +12,7 @@ import android.util.Log;
 import android.view.MotionEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 
+import com.cloudmeadow.game.core.Deal;
 import com.cloudmeadow.game.core.Player;
 import com.cloudmeadow.game.core.Round;
 import com.cloudmeadow.game.core.TestPath;
@@ -69,6 +70,7 @@ public final class GameInstrumentation extends Instrumentation {
                 case "reopen": reopen(); break;
                 case "pasture": pasture(); break;
                 case "music": music(); break;
+                case "layouts": layouts(); break;
                 default: throw new AssertionError(phase);
             }
             onUi(() -> { game.save(); activity.finish(); });
@@ -615,6 +617,57 @@ public final class GameInstrumentation extends Instrumentation {
         tap("prev");
         tap("roster-button");
         snapshot("by-skin");
+    }
+
+    private void checkSurface(Bitmap changed) {
+        Round r = player.active();
+        game.draw(canvas);
+        for (int id = 0; id < r.total(); id++) {
+            MeadowView.Target t = game.find("tile-" + id);
+            check((t != null) == r.exposed(id), "hidden or missing target in " + r.pattern);
+            if (t == null) continue;
+            check(t.area.left > 0 && t.area.right < Ink.WIDTH && t.area.top > 86
+                    && t.area.bottom < game.board.messageY() - 22, "outside play area " + r.pattern);
+        }
+        TestPath.changeCoveredFaces(r, () -> game.draw(new Canvas(changed)));
+        check(screen.sameAs(changed), "covered artwork visible in " + r.pattern);
+    }
+
+    private void layouts() throws Exception {
+        Bitmap changed = Bitmap.createBitmap(screen.getWidth(), screen.getHeight(), screen.getConfig());
+        boolean[] seen = new boolean[Deal.PATTERNS.length];
+        int unique = 0;
+        onUi(() -> {
+            int[] types = new int[Deal.KINDS];
+            for (int i = 0; i < types.length; i++) types[i] = i;
+            player.select(types);
+            player.reducedMotion = true;
+        });
+        // The previous phases may have stopped partway through a cycle.
+        for (int attempt = 0; unique < seen.length && attempt < 2 * seen.length; attempt++) {
+            onUi(() -> {
+                check(player.start(), "start surface");
+                game.board.newRound();
+                game.show(GAME);
+                checkSurface(changed);
+            });
+            Round r = player.active();
+            if (seen[r.pattern]) continue;
+            seen[r.pattern] = true;
+            unique++;
+            snapshot("layout-" + r.pattern);
+            List<Integer> path = TestPath.route(r, player.pool(), -1);
+            onUi(() -> {
+                for (int i = 0; i < 135; i++) check(player.pick(path.get(i)), "halfway move");
+                checkSurface(changed);
+                check(r.use(Round.UNDO), "undo reveal");
+                checkSurface(changed);
+                check(r.use(Round.SHUFFLE), "shuffle halfway");
+                checkSurface(changed);
+            });
+        }
+        check(unique == seen.length, "missing motifs");
+        changed.recycle();
     }
 
     private void music() throws Exception {

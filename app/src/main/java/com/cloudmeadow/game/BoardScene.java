@@ -22,6 +22,8 @@ final class BoardScene {
     private static final float SLOT = 49;
     private static final String[] TOOL_NAMES = {"移出", "撤回", "洗牌"};
     private float step, mid, trayY, reserveY;
+    private Round measured;
+    private float boardColumns, boardRows;
     private float flyX, flyY;
     private int flyAt, flashId = -1;
     private long flyStart, start, flashTime, mixTime;
@@ -50,8 +52,20 @@ final class BoardScene {
         reserveY = trayY - 70;
         float end = reserveY - 28;
         float top = Math.max(96, Math.min(167, h * .166f));
-        step = Math.min(52.4f, (end - top) / 7.56f);
-        mid = (top + end) / 2;
+        // Size the whole original footprint once. Removing an outside pile must
+        // never move the remaining tap targets or change their size.
+        if (measured != b) {
+            int halfWidth = 0, halfHeight = 0;
+            for (int i = 0; i < b.total(); i++) {
+                halfWidth = Math.max(halfWidth, Math.abs(b.place(i).x));
+                halfHeight = Math.max(halfHeight, Math.abs(b.place(i).y));
+            }
+            boardColumns = 1 + 2f * halfWidth / Round.UNIT;
+            boardRows = 1.28f + 2f * halfHeight / Round.UNIT;
+            measured = b;
+        }
+        step = Math.min(54, Math.min((WIDTH - 20) / boardColumns, (end - top) / boardRows));
+        mid = (top + end) / 2 - step * .0625f;
         header(b);
         layout(b);
         reserve(b);
@@ -81,7 +95,7 @@ final class BoardScene {
                 CX, 48, 235, 79, () -> v.popup(HELP));
     }
 
-    void card(int type, float x, float y, float width, boolean covered) {
+    void card(int type, float x, float y, float width) {
         float height = width * 1.125f;
         float cy = y + width * .0625f;
         u.image(art.block, x, cy, width, height, 255);
@@ -90,7 +104,14 @@ final class BoardScene {
         } else {
             u.image(art.tile(type), x, cy, width, height, 255);
         }
-        if (covered) u.image(art.mask, x, cy, width, height, 255);
+    }
+
+    // No face ID is passed here. Even a single remaining blocker keeps the entire
+    // image hidden, including during the deal, a shuffle or a blocked tap.
+    private void back(float x, float y, float size) {
+        u.image(art.block, x, y + size * .0625f, size, size * 1.125f, 255);
+        u.box(x, y, size * .93f, size * .93f, size * .072f, 0xff91b56d);
+        u.border(x, y, size * .81f, size * .81f, size * .052f, 0xffc4dd93, size * .026f);
     }
 
     private void layout(Round b) {
@@ -102,10 +123,8 @@ final class BoardScene {
         for (int i = 0; i < b.total(); i++) if (b.present(i)) left[b.place(i).pile]++;
         // Skip faces hidden by a later tile at exactly the same point.
         for (int i = 0; i < b.total(); i++) {
-            if (!b.present(i)) continue;
-            boolean open = b.exposed(i);
+            if (!b.present(i) || b.buried(i)) continue;
             Round.Place pt = b.place(i);
-            if (!open && b.covers(i) > 1 && pt.pile == 0 && buried(b, i, pt)) continue;
             float x = x(pt), y = y(pt), size = step - .45f;
             if (opening) {
                 float k = Math.min(1, Math.max(0, (dt - i * 145f / b.total()) / 210f));
@@ -125,16 +144,13 @@ final class BoardScene {
                 x += Math.sin((v.now - flashTime) * .09f) * 2.1f;
                 v.animateFrame();
             }
-            if (pt.pile != 0 && !open) {
-                u.image(art.block, x, y + size * .0625f, size, size * 1.125f, 255);
-                u.box(x, y, size * .91f, size * .90f, size * .063f, 0xffa3c56f);
-                u.border(x, y, size * .80f, size * .8f, size * .06f, 0xffe3efac, 1.8f);
-            } else {
-                card(b.face(i), x, y, size, !open);
+            if (!b.exposed(i)) {
+                back(x, y, size);
+                continue;
             }
-            if (!open) continue;
+            card(b.face(i), x, y, size);
             if (pt.pile != 0 && left[pt.pile] > 1) {
-                u.badge(Integer.toString(left[pt.pile]), x + Math.signum(x - CX) * size * .36f,
+                u.badge(Integer.toString(left[pt.pile]), x + (x < CX ? -1 : 1) * size * .37f,
                         y - .42f * size, 9.1f, 0xff53754a);
             }
             final int id = i;
@@ -142,14 +158,6 @@ final class BoardScene {
             v.target("tile-" + id, art.tileName(b.face(i)) + (pt.pile > 0 ? "，牌堆剩余 " + left[pt.pile] + " 张" : ""),
                     x, y + step * .025f, step, step, () -> pick(id, fromX, fromY));
         }
-    }
-
-    private boolean buried(Round b, int id, Round.Place pt) {
-        for (int j = id + 1; j < b.total(); j++) if (b.present(j)) {
-            Round.Place other = b.place(j);
-            if (other.x == pt.x && other.y == pt.y) return true;
-        }
-        return false;
     }
 
     void blockedAt(float x, float y) {
@@ -183,7 +191,7 @@ final class BoardScene {
             for (int i = 0; i < b.parked.size(); i++) {
                 final int id = b.parked.get(i);
                 float x = CX + 26 + (i - (b.parked.size() - 1) * .5f) * 53;
-                card(b.face(id), x, reserveY - 4, 43, false);
+                card(b.face(id), x, reserveY - 4, 43);
                 v.target("park-" + id, "取回" + art.tileName(b.face(id)), x, reserveY, 51, 52,
                         () -> pick(id, x, reserveY - 4));
             }
@@ -234,7 +242,7 @@ final class BoardScene {
         long dt = v.now - flyStart;
         if (dt >= (match ? 332 : 158) || p.reducedMotion) flying = null;
         if (flying == null) {
-            for (int i = 0; i < b.slots.size(); i++) card(b.face(b.slots.get(i)), slot(i), trayY-2, 45.7f, false);
+            for (int i = 0; i < b.slots.size(); i++) card(b.face(b.slots.get(i)), slot(i), trayY-2, 45.7f);
             return;
         }
         v.animateFrame();
@@ -247,7 +255,7 @@ final class BoardScene {
             float x = slot(i);
             if (i > flyAt) x -= SLOT * (1 - ease + (match ? remove * 3 : 0));
             float s = group ? (1 - remove * remove) * (1 + .15f * (float) Math.sin(remove * Math.PI)) : 1;
-            card(b.face(flying.get(i)), x, trayY-2 - (group ? remove * 8 : 0), s * 45.7f, false);
+            card(b.face(flying.get(i)), x, trayY-2 - (group ? remove * 8 : 0), s * 45.7f);
             if (group && remove > 0) {
                 for (int k = 0; k < 4; k++) {
                     double angle = k * Math.PI / 2 + .63;
@@ -259,7 +267,7 @@ final class BoardScene {
         if (t < 1) {
             float x = flyX + (slot(flyAt) - flyX) * ease;
             float y = flyY + (trayY-2 - flyY) * ease - 30 * (float)Math.sin(Math.PI * t);
-            card(b.face(flying.get(flyAt)), x, y, step + (45.7f - step) * ease, false);
+            card(b.face(flying.get(flyAt)), x, y, step + (45.7f - step) * ease);
         }
     }
 

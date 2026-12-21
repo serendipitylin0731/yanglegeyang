@@ -32,7 +32,7 @@ import java.util.Set;
 /** Only compressed art and a small index live in the APK. Bitmaps are decoded on demand. */
 final class Art extends SQLiteOpenHelper {
     private final AssetManager assets;
-    final Bitmap field, block, mask;
+    final Bitmap field, block;
     final Typeface display;
     private final List<String[]> skins = new ArrayList<>(), themes = new ArrayList<>();
     private final List<Extra> moreSkins = new ArrayList<>();
@@ -60,7 +60,6 @@ final class Art extends SQLiteOpenHelper {
         Bitmap bg = optional("pasture.webp");
         field = bg != null ? bg : fallbackBackground();
         block = file("art/block_bg.png");
-        mask = file("art/blackMask.png");
         loadIndex("art/skins.tsv", skins);
         loadIndex("art/themes.tsv", themes);
         for (String[] s : skins) embedded.add(s[3]);

@@ -16,9 +16,11 @@ import java.util.zip.CRC32;
 public final class Player {
     private static final int LEGACY = 0x4d570002;
     private static final int SINGLE_OFFER = 0x4d570003;
-    private static final int VERSION = 0x4d570004;
+    private static final int QUEUED_OFFERS = 0x4d570004;
+    private static final int VERSION = 0x4d570005;
     private final Random random;
     private int priorPattern = -1;
+    private long unusedPatterns = Deal.ALL;
     private final List<Integer> members = new ArrayList<>();
     private int[] flock;
     private int[] pool;
@@ -82,7 +84,10 @@ public final class Player {
     /** A fresh round is distinct from resuming the existing one, even after a loss. */
     public boolean start() {
         if (justWon()) return false;
-        active = Deal.create(random.nextLong(), pool, priorPattern);
+        if (unusedPatterns == 0) unusedPatterns = Deal.ALL;
+        int next = Deal.choose(random, unusedPatterns, priorPattern);
+        active = Deal.build(random.nextLong(), pool, next, null);
+        unusedPatterns &= ~(1L << next);
         priorPattern = active.pattern;
         return true;
     }
@@ -157,6 +162,7 @@ public final class Player {
             for (int[] offer : rewards) for (int id : offer) out.writeInt(id);
             out.writeBoolean(active != null);
             if (active != null) active.write(out);
+            out.writeLong(unusedPatterns);
             CRC32 crc = new CRC32();
             crc.update(bytes.toByteArray());
             out.writeInt((int) crc.getValue());
@@ -173,7 +179,8 @@ public final class Player {
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes));
         int version = in.readInt();
         boolean legacy = version == LEGACY;
-        if (!legacy && version != SINGLE_OFFER && version != VERSION) throw new IOException("Profile version");
+        boolean singleOffer = legacy || version == SINGLE_OFFER;
+        if (!singleOffer && version != QUEUED_OFFERS && version != VERSION) throw new IOException("Profile version");
         Player p = new Player(skinCount, faceCount);
         if (legacy) {
             if (in.readUnsignedByte() > 2) throw new IOException("Invalid legacy setting");
@@ -206,7 +213,7 @@ public final class Player {
         }
         try { p.select(legacy ? TileSet.complete(selected) : selected); }
         catch (IllegalArgumentException invalid) { throw new IOException("Invalid tiles", invalid); }
-        int count = version == VERSION ? in.readInt() : (in.readBoolean() ? 1 : 0);
+        int count = singleOffer ? (in.readBoolean() ? 1 : 0) : in.readInt();
         if (count < 0 || count > in.available() / 12) throw new IOException("Reward count");
         for (int k = 0; k < count; k++) {
             int[] offer = new int[3];
@@ -224,7 +231,13 @@ public final class Player {
                 throw new IOException("Invalid legacy board");
             p.active = Round.read(in, faceCount);
         }
-        if ((p.justWon() && !p.pending()) || (version != VERSION && p.pending() != p.justWon())
+        if (version == VERSION) {
+            p.unusedPatterns = in.readLong();
+            if ((p.unusedPatterns & ~Deal.ALL) != 0 || (p.priorPattern >= 0
+                    && p.unusedPatterns != Deal.ALL && (p.unusedPatterns & (1L << p.priorPattern)) != 0))
+                throw new IOException("Invalid pattern history");
+        }
+        if ((p.justWon() && !p.pending()) || (singleOffer && p.pending() != p.justWon())
                 || in.readInt() != (int) crc.getValue() || in.available() != 0)
             throw new IOException("Incomplete profile");
         return p;

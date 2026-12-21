@@ -25,14 +25,15 @@ public final class Round {
             this.pile = pile;
         }
         boolean covers(Place lower) {
-            return layer > lower.layer && Math.abs(x - lower.x) < UNIT - 1
-                    && Math.abs(y - lower.y) < UNIT - 1;
+            return layer > lower.layer && Math.abs(x - lower.x) < UNIT
+                    && Math.abs(y - lower.y) < UNIT;
         }
     }
 
     public final int pattern;
     public final long seed;
     private final Place[] places;
+    private final int[] directlyAbove;
     final int[] faces;
     final boolean[] onBoard;
     final int[] blockers;
@@ -61,6 +62,8 @@ public final class Round {
         this.seed = seed;
         this.places = places;
         int n = places.length;
+        directlyAbove = new int[n];
+        Arrays.fill(directlyAbove, -1);
         faces = new int[n];
         onBoard = new boolean[n];
         Arrays.fill(onBoard, true);
@@ -70,7 +73,11 @@ public final class Round {
         for (int i = 0; i < n; i++) {
             int size = 0;
             for (int j = 0; j < i; j++) {
-                if (places[i].covers(places[j])) buffer[size++] = j;
+                if (places[i].covers(places[j])) {
+                    buffer[size++] = j;
+                    if (directlyAbove[j] == -1 && places[i].x == places[j].x && places[i].y == places[j].y)
+                        directlyAbove[j] = i;
+                }
             }
             below[i] = Arrays.copyOf(buffer, size);
         }
@@ -95,6 +102,8 @@ public final class Round {
     public Place place(int id) { return places[id]; }
     public boolean present(int id) { return id >= 0 && id < total() && onBoard[id]; }
     public boolean exposed(int id) { return present(id) && blockers[id] == 0; }
+    /** The nearest coincident tile must be removed after all higher coincident ones. */
+    public boolean buried(int id) { return present(directlyAbove[id]); }
     public int covers(int id) { return blockers[id]; }
     public boolean available(int tool) { return (tools & tool) != 0; }
     public int lastPick() { return last == null ? -1 : last.id; }

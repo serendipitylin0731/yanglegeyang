@@ -7,8 +7,8 @@ android {
         applicationId 'com.cloudmeadow.game'
         minSdk 23
         targetSdk 35
-        versionCode 3
-        versionName '1.2.0'
+        versionCode 4
+        versionName '1.3.0'
         resValue 'string', 'version_name', versionName
         testInstrumentationRunner 'com.cloudmeadow.game.GameInstrumentation'
     }

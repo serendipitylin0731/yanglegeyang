@@ -1,19 +1,16 @@
 package com.cloudmeadow.game.core;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
-import static com.cloudmeadow.game.core.Round.UNIT;
-
 /** Procedural layouts, plus construction of one legal route through every fresh board. */
 public final class Deal {
-    public static final String[] PATTERNS = {"三叶丘", "蝴蝶谷", "花环", "风筝", "星芒", "溪流", "云团", "风车"};
+    public static final String[] PATTERNS = Layouts.names();
+    static final long ALL = (1L << PATTERNS.length) - 1;
     public static final int KINDS = 15;
     public static final int COPIES = 18;
     public static final int TOTAL = KINDS * COPIES;
@@ -24,15 +21,28 @@ public final class Deal {
         return create(seed, tiles, previousPattern, null);
     }
 
-    // Tests can replay the construction route. It is never stored in the game or save file.
-    static Round create(long seed, int[] tiles, int previousPattern, List<Integer> witness) {
-        TileSet.validate(tiles);
+    /** Pick uniformly from the unused motifs. A new cycle also skips the last
+     * motif of the previous cycle on its first draw. */
+    static int choose(Random random, long unused, int previousPattern) {
         if (previousPattern < -1 || previousPattern >= PATTERNS.length)
             throw new IllegalArgumentException("Unknown previous pattern");
+        long choices = unused;
+        if (previousPattern >= 0) choices &= ~(1L << previousPattern);
+        int skip = random.nextInt(Long.bitCount(choices));
+        while (skip-- > 0) choices &= choices - 1;
+        return Long.numberOfTrailingZeros(choices);
+    }
+
+    static Round create(long seed, int[] tiles, int previousPattern, List<Integer> witness) {
+        return build(seed, tiles, choose(new Random(seed), ALL, previousPattern), witness);
+    }
+
+    // A seed and motif suffice to replay the construction in tests. The removal
+    // order itself is never stored in a profile or consulted during play.
+    static Round build(long seed, int[] tiles, int pattern, List<Integer> witness) {
+        TileSet.validate(tiles);
         Random random = new Random(seed);
-        int pattern = random.nextInt(PATTERNS.length - (previousPattern < 0 ? 0 : 1));
-        if (previousPattern >= 0 && pattern >= previousPattern) pattern++;
-        Round board = new Round(arrange(random, pattern, TOTAL), pattern, seed);
+        Round board = new Round(Layouts.build(random, pattern), pattern, seed);
         int[] order = removalOrder(board, random);
         List<Integer> groups = new ArrayList<>(TOTAL / 3);
         for (int face : tiles)
@@ -43,108 +53,6 @@ public final class Deal {
             if (witness != null) witness.add(order[i]);
         }
         return board;
-    }
-
-    /** Rank the staggered grid at each level by distance to a varying silhouette. */
-    private static final class Cell {
-        final int x, y;
-        final double rank;
-        Cell(int x, int y, double rank) { this.x = x; this.y = y; this.rank = rank; }
-    }
-
-    private static double sq(double x) { return x * x; }
-    private static double field(int pattern, double x, double y) {
-        double a = Math.abs(x), b = Math.abs(y);
-        switch (pattern) {
-            case 0:
-                return Math.min(sq(a - 1.45) + sq(y + 1.25), sq(x) + sq(y - 1.3));
-            case 1:
-                return sq(a - 1.55) + sq(b * .82 - .72) + .17 * b;
-            case 2:
-                return sq(Math.sqrt(x * x + .85 * y * y) - 1.92);
-            case 3:
-                return .97 * a + b;
-            case 4:
-                return Math.min(a, b) + .40 * Math.max(a, b);
-            case 5:
-                return Math.abs(x - Math.sin(y * 1.27) * 1.28) + .21 * y * y;
-            case 6:
-                return Math.min(sq(a - 1.68) + sq(y + .22), sq(x) + sq(b - 1.65));
-            default:
-                return Math.min(sq(a - .78) + sq(b - 1.65), sq(a - 2.1) + sq(b - .5))
-                        + .28 * Math.sin(4 * Math.atan2(y, x));
-        }
-    }
-
-    private static Round.Place[] arrange(Random rnd, int pattern, int count) {
-        // A fan is an independent face-down pile. Its true footprint never crosses the centre.
-        List<Integer> corners = new ArrayList<>(Arrays.asList(0, 1, 2, 3));
-        Collections.shuffle(corners, rnd);
-        int piles = 4;
-        int fanSize = 10 + rnd.nextInt(4);
-        int centre = count - piles * fanSize;
-        int layers = 13 + rnd.nextInt(3);
-        List<Round.Place> result = new ArrayList<>(count);
-        boolean transpose = rnd.nextBoolean();
-        int flip = rnd.nextBoolean() ? 1 : -1;
-        int phase = rnd.nextInt(2);
-        double stretch = .88 + .23 * rnd.nextDouble();
-        double driftX = rnd.nextDouble() - .5, driftY = rnd.nextDouble() - .5;
-        int used = 0;
-        for (int z = 0; z < layers; z++) {
-            int left = layers - z;
-            int amount = (centre - used) / left;
-            if (left > 1) amount += Math.min(4, left + 1) + rnd.nextInt(3) - 1;
-            amount = Math.min(amount, centre - used - 9 * (left - 1));
-            int offset = (phase + z) % 2 * 12;
-            double drift = (double) z / (layers - 1) - .5;
-            List<Cell> cells = new ArrayList<>();
-            for (int y = -72 + offset; y <= 72; y += UNIT) {
-                for (int x = -72 + offset; x <= 72; x += UNIT) {
-                    int corner = (x > 0 ? 1 : 0) + (y > 0 ? 2 : 0);
-                    if (Math.abs(x) > 36 && Math.abs(y) > 48
-                            && corners.indexOf(corner) < piles) continue;
-                    double u = (transpose ? y : x) * stretch / UNIT + drift * driftX;
-                    double v = (transpose ? x : y) * flip / (double) UNIT + drift * driftY;
-                    double score = field(pattern, u, v);
-                    double noise = (pattern == 2 ? .24 : .49) * rnd.nextDouble();
-                    // Prefer support from the previous layer but keep acyclic order even at an edge.
-                    if (z > 0) {
-                        boolean supported = false;
-                        for (int i = result.size() - 1; i >= 0; i--) {
-                            Round.Place p = result.get(i);
-                            if (p.layer < z - 1) break;
-                            if (Math.abs(x - p.x) < UNIT && Math.abs(y - p.y) < UNIT) {
-                                supported = true; break;
-                            }
-                        }
-                        if (!supported) score += 30;
-                    }
-                    cells.add(new Cell(x, y, score + noise));
-                }
-            }
-            Collections.sort(cells, new Comparator<Cell>() {
-                @Override public int compare(Cell a, Cell b) { return Double.compare(a.rank, b.rank); }
-            });
-            for (int i = 0; i < amount; i++) {
-                Cell c = cells.get(i);
-                result.add(new Round.Place(c.x, c.y, z, 0));
-            }
-            used += amount;
-        }
-        for (int i = 0; i < piles; i++) {
-            int corner = corners.get(i);
-            int sx = (corner & 1) == 0 ? -1 : 1, sy = corner < 2 ? -1 : 1;
-            int slide = rnd.nextBoolean() ? 1 : -1;
-            int span = 7 + rnd.nextInt(6);
-            for (int j = 0; j < fanSize; j++) {
-                int dx = j * span / (fanSize - 1);
-                if (slide < 0) dx = span - dx;
-                // Leave one full tile of clearance around the exposed faces.
-                result.add(new Round.Place(sx * (72 - dx), sy * (74 + j * 3 / (fanSize - 1)), j, i + 1));
-            }
-        }
-        return result.toArray(new Round.Place[0]);
     }
 
     /** Random topological traversal. Newly revealed faces get a chance to continue a run. */

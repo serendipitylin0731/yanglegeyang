@@ -70,9 +70,9 @@ final class Menus {
 
     private void help() {
         float top = panel("怎么玩", 548);
-        for (int i = 0; i < 3; i++) v.board.card(1, CX + (i - 1) * 54, top + 98, 45, false);
-        u.strong("点亮色砖块，拿走上层就能翻开下层", CX, top + 153, 15, BROWN);
-        u.text("相同图案凑齐三张，自动消除", CX, top + 181, 15, DARK);
+        for (int i = 0; i < 3; i++) v.board.card(1, CX + (i - 1) * 54, top + 98, 45);
+        u.strong("移开所有压牌，绿色牌背才会翻开", CX, top + 153, 15, BROWN);
+        u.text("点亮色牌，凑齐三个相同图案自动消除", CX, top + 181, 15, DARK);
         u.text("七格装满时，可以用剩下的道具自救", CX, top + 208, 15, DARK);
         u.box(CX, top + 321, 314, 164, 18, 0xfffff0cd);
         String[] names = {"移出","撤回","洗牌"};
@@ -111,7 +111,7 @@ final class Menus {
         float top = panel("素材管理", 473);
         u.box(CX, top+135, 306, 126, 18, 0xfff0f5ce);
         u.image(v.art.skin(p.buddy), CX-79, top + 115, 73);
-        v.board.card(0, CX + 79, top + 114, 54, false);
+        v.board.card(0, CX + 79, top + 114, 54);
         u.strong("皮肤 " + v.art.skinCount() + " 款", CX - 78, top + 171, 16, PINE);
         u.strong("砖块 " + v.art.tileCount() + " 张", CX + 78, top + 171, 16, PINE);
         if (busy) {
