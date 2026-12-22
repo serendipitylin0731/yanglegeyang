@@ -349,7 +349,7 @@ final class BoardScene {
         if (!b.available(tool)) { v.note("这个道具本局已用完"); return; }
         if (shuffle != null || b.full()) return;
         ShuffleMotion motion = tool == Round.SHUFFLE && !p.reducedMotion ? new ShuffleMotion(b, pitch, fieldY) : null;
-        if (!b.use(tool, v.pileLayout())) {
+        if (!b.use(tool)) {
             v.note(tool == Round.UNDO ? "刚拿过一张牌才能撤回" : tool == Round.MOVE_OUT ? "牌槽里还没有砖块" : "当前没有可交换的牌");
             return;
         }

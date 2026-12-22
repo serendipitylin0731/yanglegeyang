@@ -384,7 +384,9 @@ public final class GameChecks {
             List<Integer> held = new ArrayList<>(b.slots), parked = new ArrayList<>(b.parked);
             TreeMap<Integer,Integer> before = boardCounts(b);
             if (before.size() > 1) {
+                ShuffleSnapshot state = new ShuffleSnapshot(b);
                 check(b.use(Round.SHUFFLE) && !b.use(Round.SHUFFLE), "shuffle once");
+                state.verify(b);
                 check(before.equals(boardCounts(b)), "shuffle changed counts");
                 check(!Arrays.equals(original, b.faces), "shuffle did nothing");
                 for (int j = 0; j < b.total(); j++) if (!b.present(j)) check(b.face(j) == original[j], "shuffled slot");
@@ -469,6 +471,32 @@ public final class GameChecks {
         return points;
     }
 
+    private static final class ShuffleSnapshot {
+        final int[] piles = new int[5];
+        final Round.Place[] positions;
+        int open;
+
+        ShuffleSnapshot(Round b) {
+            positions = new Round.Place[b.total()];
+            for (int id = 0; id < b.total(); id++) {
+                positions[id] = b.place(id);
+                if (b.present(id)) piles[positions[id].pile]++;
+                if (b.exposed(id)) open++;
+            }
+        }
+
+        void verify(Round b) {
+            ShuffleSnapshot after = new ShuffleSnapshot(b);
+            check(Math.abs(after.open - open) <= 3, "shuffle changed open count " + open + " -> " + after.open);
+            check(Arrays.equals(piles, after.piles), "shuffle redistributed piles");
+            for (int id = 0; id < b.total(); id++) {
+                Round.Place a = positions[id], z = after.positions[id];
+                if (a.pile != 0) check(a.pile == z.pile && a.layer == z.layer && a.x == z.x && a.y == z.y,
+                        "shuffle moved a pile slot");
+            }
+        }
+    }
+
     private static void checkShuffle() throws IOException {
         int[] sizes = {270, 269, 253, 216, 175, 135, 96, 55, 36, 35, 33, 29, 21, 20, 10, 4, 3, 2};
         for (int n : sizes) {
@@ -481,27 +509,51 @@ public final class GameChecks {
                 Deal.build(b.seed, p.pool(), b.pattern, path, side);
                 for (int j = 0; j < b.total() - n; j++) check(p.pick(path.get(j)), "pre-shuffle path");
                 List<Integer> before = footprint(b);
+                ShuffleSnapshot state = new ShuffleSnapshot(b);
                 int pattern = b.pattern;
                 TreeMap<Integer,Integer> stock = boardCounts(b);
-                check(b.use(Round.SHUFFLE, side) && !b.use(Round.SHUFFLE), "shuffle count");
-                check(pattern == b.pattern && !before.equals(footprint(b)), "shuffle motif or coordinates");
+                check(b.use(Round.SHUFFLE) && !b.use(Round.SHUFFLE), "shuffle count");
+                state.verify(b);
+                check(pattern == b.pattern, "shuffle changed template");
+                check(before.equals(footprint(b)) == (state.piles[0] == 0), "main field did not move");
                 check(stock.equals(boardCounts(b)), "lost a face");
                 geometry(b);
                 Round copy = restore(p, 5).active();
                 check(footprint(copy).equals(footprint(b)) && Arrays.equals(b.faces, copy.faces)
                         && copy.pattern == pattern, "layout lost on save");
+                state.verify(copy);
                 geometry(copy);
 
                 // Force an identical candidate, even for two remaining tiles.
                 long seed = (long) n * 113 + pattern;
-                copy.rearrange(Layouts.shuffle(copy, new Random(seed), side));
+                copy.rearrange(Layouts.shuffle(copy, new Random(seed)));
                 List<Integer> first = footprint(copy);
-                copy.rearrange(Layouts.shuffle(copy, new Random(seed), side));
-                check(!first.equals(footprint(copy)), "identical shuffle candidate");
+                ShuffleSnapshot repeated = new ShuffleSnapshot(copy);
+                copy.rearrange(Layouts.shuffle(copy, new Random(seed)));
+                repeated.verify(copy);
+                check(first.equals(footprint(copy)) == (state.piles[0] == 0), "identical shuffle candidate");
                 geometry(copy);
             }
         }
-        System.out.println("Same-motif reshuffle of all 48 layouts at " + sizes.length + " remaining counts.");
+        // Empty one pile, leave one tile on another, and also cover the
+        // case where only the numbered piles are left. Keep all picks legal.
+        for (int i = 0; i < Deal.PATTERNS.length; i++) {
+            Round b = Deal.build(353L * i, FIRST, i, null, Deal.Piles.values()[i % 3]);
+            for (int id = b.total() - 1; id >= 0; id--) {
+                Round.Place place = b.place(id);
+                if (i % 2 == 0 ? place.pile == 0 : place.pile == 1 || place.pile == 2 && place.layer > 0) {
+                    check(b.exposed(id), "invalid simulated removal");
+                    b.faces[id] = 0;
+                    check(b.pick(id), "simulated removal");
+                }
+            }
+            ShuffleSnapshot state = new ShuffleSnapshot(b);
+            check(b.use(Round.SHUFFLE), "shuffle with empty field or depleted pile");
+            state.verify(b);
+            geometry(b);
+        }
+        System.out.println("Same-motif reshuffle of all 48 layouts at " + sizes.length
+                + " remaining counts, open count within three and every pile preserved.");
     }
 
     private static void checkRewards() throws IOException {

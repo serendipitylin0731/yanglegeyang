@@ -711,6 +711,21 @@ public final class GameInstrumentation extends Instrumentation {
         }
     }
 
+    private int countTargets(Round r, RectF[] piles) {
+        int count = 0;
+        for (int id = 0; id < r.total(); id++) {
+            MeadowView.Target target = game.find("tile-" + id);
+            if (target == null) continue;
+            count++;
+            int pile = r.place(id).pile;
+            if (pile != 0) {
+                check(piles[pile] == null, "two targets in one pile");
+                piles[pile] = new RectF(target.area);
+            }
+        }
+        return count;
+    }
+
     private void layouts() throws Exception {
         boolean[] seen = new boolean[Deal.PATTERNS.length];
         int unique = 0;
@@ -755,8 +770,12 @@ public final class GameInstrumentation extends Instrumentation {
             onUi(() -> {
                 check(r.use(Round.UNDO), "undo reveal");
                 checkSurface();
-                check(r.use(Round.SHUFFLE, game.pileLayout()), "shuffle halfway");
+                RectF[] piles = new RectF[5], newPiles = new RectF[5];
+                int open = countTargets(r, piles);
+                check(r.use(Round.SHUFFLE), "shuffle halfway");
                 checkSurface();
+                check(Math.abs(countTargets(r, newPiles) - open) <= 3, "shuffle changed too many tap targets");
+                check(Arrays.equals(piles, newPiles), "shuffle shifted a visible pile");
             });
         }
         check(unique == seen.length, "missing motifs");
@@ -771,6 +790,8 @@ public final class GameInstrumentation extends Instrumentation {
         for (int i = 0; i < 4; i++) tap("tile-" + open(r));
         tap("tool-1");
         snapshot("shuffle-before");
+        RectF[] piles = new RectF[5], newPiles = new RectF[5];
+        int open = countTargets(r, piles);
         RectF spot = game.find("park-" + r.parked.get(0)).area;
         onUi(() -> player.reducedMotion = false);
         tap("tool-4");
@@ -779,6 +800,8 @@ public final class GameInstrumentation extends Instrumentation {
         onUi(() -> check(game.targets.isEmpty(), "card selectable during shuffle"));
         SystemClock.sleep(ShuffleMotion.DURATION - 500);
         snapshot("shuffle-after");
+        check(Math.abs(countTargets(r, newPiles) - open) <= 3, "animated shuffle target count");
+        check(Arrays.equals(piles, newPiles), "animated shuffle shifted a pile");
         check(r.pattern == pattern && r.parked.size() == 3 && r.slots.size() == 1
                 && spot.equals(game.find("park-" + r.parked.get(0)).area), "shuffle moved reserve");
         onUi(() -> {

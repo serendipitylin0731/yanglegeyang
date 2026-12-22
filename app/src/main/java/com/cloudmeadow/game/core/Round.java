@@ -201,9 +201,7 @@ public final class Round {
         return true;
     }
 
-    public boolean use(int tool) { return use(tool, Deal.Piles.ROW); }
-
-    public boolean use(int tool, Deal.Piles layout) {
+    public boolean use(int tool) {
         if (!usable(tool)) return false;
         if (tool == UNDO) {
             tray.clear();
@@ -218,7 +216,7 @@ public final class Round {
         } else if (tool == MOVE_OUT) {
             moveToReserve();
         } else {
-            Deal.shuffle(this, new Random(seed ^ (0x4f1bbcdcL * remaining) ^ tray.hashCode()), layout);
+            Deal.shuffle(this, new Random(seed ^ (0x4f1bbcdcL * remaining) ^ tray.hashCode()));
         }
         last = null;
         tools &= ~tool;

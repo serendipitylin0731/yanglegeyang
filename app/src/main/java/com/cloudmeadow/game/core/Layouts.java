@@ -96,6 +96,7 @@ final class Layouts {
     // quarter tile between two visits to the same grid position.
     private static final int HALF = UNIT / 2;
     private static final int REACH = 6;
+    private static final int MIN_FAN_CARDS = 38, MAX_FAN_CARDS = 50;
     private static final Comparator<Cell> PRIORITY = (a, b) -> Integer.compare(b.priority, a.priority);
 
     private static final class Cell {
@@ -112,13 +113,15 @@ final class Layouts {
     private Layouts() {}
 
     static Round.Place[] build(Random rng, int pattern, Deal.Piles layout) {
-        return build(rng, pattern, layout, Deal.TOTAL);
+        int piles = 2 + rng.nextInt(3);
+        int sideCount = MIN_FAN_CARDS + rng.nextInt(MAX_FAN_CARDS - MIN_FAN_CARDS + 1);
+        List<Round.Place> result = mainField(rng, pattern, Deal.TOTAL - sideCount);
+        fans(result, rng, piles, sideCount, layout);
+        return centred(result);
     }
 
-    private static Round.Place[] build(Random rng, int pattern, Deal.Piles layout, int count) {
+    private static List<Round.Place> mainField(Random rng, int pattern, int count) {
         Motif motif = MOTIFS[pattern];
-        int piles = 2 + rng.nextInt(3);
-        int sideCount = 38 + rng.nextInt(13);
         boolean columns = motif.aligned && rng.nextBoolean();
         List<Cell> core = new ArrayList<>();
         int parity = (1 - (columns ? motif.rows[0].length() : motif.rows.length)) & 1;
@@ -145,7 +148,7 @@ final class Layouts {
         floors.add(second);
         floors.add(third);
         floors.add(core);
-        int left = count - sideCount - surface.size() - second.size() - third.size() - core.size();
+        int left = count - surface.size() - second.size() - third.size() - core.size();
         deepen(floors, core, left, rng);
 
         boolean transpose = columns ^ (!motif.upright && rng.nextBoolean());
@@ -168,95 +171,112 @@ final class Layouts {
                         (transpose ? x : y) * mirrorY, floors.size() - 1 - level, 0));
             }
         }
-        fans(result, rng, piles, sideCount, layout);
-        return centred(result);
-    }
-
-    /** Cut a continuous slice through a new arrangement of this motif. Keeping consecutive
-     * courses prevents losing the offset layer between two aligned cards. */
-    static Round.Place[] shuffle(Round b, Random rng, Deal.Piles layout) {
-        Round.Place[] field = build(rng, b.pattern, layout, Math.max(b.total(), Deal.TOTAL));
-        int main = 0;
-        while (main < field.length && field[main].pile == 0) main++;
-        int fans = b.remaining() < 36 ? 0
-                : Math.round(b.remaining() * (field.length - main) / (float) field.length);
-        int count = b.remaining() - fans;
-        // At midgame start below the wide opening, and at endgame retain the
-        // named core itself. Never punch random holes in the middle of a stack.
-        int end = main;
-        int drop = 3;
-        while (drop-- > 0) {
-            int next = end - 1;
-            while (next > 0 && field[next - 1].layer == field[end - 1].layer) next--;
-            if (next < count) break;
-            end = next;
-        }
-        // A few remaining cards should not always come from the last row
-        // of a symmetric shape. Vary where the slice ends within the core.
-        if (fans == 0) {
-            int first = end - 1;
-            while (first > 0 && field[first - 1].layer == field[end - 1].layer) first--;
-            end -= rng.nextInt(end - first);
-        }
-        boolean[] use = new boolean[field.length];
-        for (int i = end - count; i < end; i++) use[i] = true;
-        int piles = field[field.length - 1].pile;
-        for (int i = main; i < field.length; ) {
-            int start = i, pile = field[i].pile;
-            while (i < field.length && field[i].pile == pile) i++;
-            int size = Math.max(fans - (field.length - i),
-                    Math.min(i - start, fans / (piles - pile + 1)));
-            for (int j = 0; j < size; j++) use[start + j] = true;
-            fans -= size;
-        }
-        if (sameFootprint(b, field, use)) {
-            // No retry loop: even a symmetric two-card ending must move.
-            if (end < main) {
-                // Slide the slice one position. If that revisits the same
-                // coordinate, take its neighbour at the top instead.
-                int next = end;
-                Round.Place removed = field[end - count];
-                if (field[next].x == removed.x && field[next].y == removed.y) next++;
-                use[end - count] = false;
-                use[next] = true;
-            } else {
-                // A full field always has independent perimeter piles. Slide
-                // them into the margin, retaining at least two units of clearance.
-                for (int i = main; i < field.length; i++) {
-                    Round.Place p = field[i];
-                    boolean side = layout == Deal.Piles.SIDES;
-                    field[i] = new Round.Place(p.x - (side ? 2 * Integer.signum(p.x) : 0),
-                            p.y - (side ? 0 : 2 * Integer.signum(p.y)), p.layer, p.pile);
-                }
-            }
-        }
-        // Preserve every id, including cards in the tray and reserve. Unused
-        // positions keep the footprint stable after a subsequent save/resume.
-        Round.Place[] result = new Round.Place[b.total()];
-        int live = 0, unused = 0;
-        for (int id = 0; id < result.length; id++) {
-            if (b.present(id)) {
-                while (!use[live]) live++;
-                result[id] = field[live++];
-            } else {
-                while (use[unused]) unused++;
-                result[id] = field[unused++];
-            }
-        }
         return result;
     }
 
-    private static boolean sameFootprint(Round b, Round.Place[] field, boolean[] use) {
-        int[] before = new int[b.remaining()], after = new int[b.remaining()];
+    // Only the main field is re-dealt. Preserve every outside pile slot, even
+    // the empty ones, so a depleted pile can never be refilled by a shuffle.
+    private static final int MAX_OPEN_CHANGE = 3;
+    private static final int SHUFFLE_ATTEMPTS = 4;
+
+    static Round.Place[] shuffle(Round b, Random rng) {
+        List<Round.Place> main = new ArrayList<>();
+        Round.Place[] original = new Round.Place[b.total()];
+        int live = 0, open = 0;
+        for (int i = 0; i < b.total(); i++) {
+            original[i] = b.place(i);
+            if (original[i].pile != 0) continue;
+            main.add(original[i]);
+            if (b.present(i)) live++;
+            if (b.exposed(i)) open++;
+        }
+        if (live == 0) return original;
+        // Empty slots may be interleaved with live IDs on a rearranged board.
+        // Reconstruct the complete template from the bottom up before sampling.
+        Collections.sort(main, (a, z) -> Integer.compare(a.layer, z.layer));
+        Bounds area = new Bounds(main);
+        // Early versions put piles in cutouts at the corners. In those
+        // saves the whole bounding rectangle is not free for a new layout.
+        boolean clear = area.clearOfPiles(original);
+        boolean regenerate = clear && b.total() == Deal.TOTAL && main.size() >= Deal.TOTAL - MAX_FAN_CARDS;
+        int[] before = footprint(b, original);
+        Round.Place[] best = null;
+        int closest = MAX_OPEN_CHANGE + 1;
+
+        for (int attempt = 0; attempt < SHUFFLE_ATTEMPTS; attempt++) {
+            List<Round.Place> field = regenerate ? sameSizeField(b, rng, main, area) : main;
+            // Play down to the current number of main tiles in legal order.
+            // This keeps the shape of a played board, including offset covers.
+            Round trial = new Round(field.toArray(new Round.Place[0]), b.pattern, b.seed);
+            if (live < trial.total()) {
+                int[] order = Deal.removalOrder(trial, rng);
+                for (int i = 0; i < trial.total() - live; i++) trial.onBoard[order[i]] = false;
+                trial.rebuild();
+            }
+            int exposed = 0;
+            for (int i = 0; i < trial.total(); i++) if (trial.exposed(i)) exposed++;
+            int change = Math.abs(exposed - open);
+            if (change >= closest) continue;
+
+            Round.Place[] next = placeMain(b, original, trial);
+            if (Arrays.equals(before, footprint(b, next))) continue;
+            best = next;
+            closest = change;
+            if (change == 0) break;
+        }
+        if (best != null) return best;
+
+        // A reflection preserves every overlap, including in unusually narrow
+        // endgames where a fresh arrangement would expose too many tiles.
+        if (!clear) return original;
+        Round.Place[] mirror = original.clone();
+        for (int i = 0; i < mirror.length; i++) {
+            Round.Place p = original[i];
+            if (p.pile == 0) mirror[i] = new Round.Place(area.left + area.right - p.x, p.y, p.layer, 0);
+        }
+        return mirror;
+    }
+
+    // Match even the outermost unused positions so the renderer keeps the
+    // same scale and the pile badges land at exactly their previous positions.
+    private static List<Round.Place> sameSizeField(Round b, Random rng, List<Round.Place> main, Bounds area) {
+        List<Round.Place> fresh = mainField(rng, b.pattern, main.size());
+        Bounds bounds = new Bounds(fresh);
+        if (bounds.right - bounds.left != area.right - area.left
+                || bounds.bottom - bounds.top != area.bottom - area.top) return main;
+        int dx = area.left - bounds.left, dy = area.top - bounds.top;
+        if (dx != 0 || dy != 0) {
+            for (int i = 0; i < fresh.size(); i++) {
+                Round.Place p = fresh.get(i);
+                fresh.set(i, new Round.Place(p.x + dx, p.y + dy, p.layer, 0));
+            }
+        }
+        return fresh;
+    }
+
+    // Map the live and removed slots separately, preserving paint order.
+    private static Round.Place[] placeMain(Round b, Round.Place[] original, Round trial) {
+        Round.Place[] next = original.clone();
+        int used = 0, empty = 0;
+        for (int i = 0; i < b.total(); i++) if (original[i].pile == 0) {
+            if (b.present(i)) {
+                while (!trial.present(used)) used++;
+                next[i] = trial.place(used++);
+            } else {
+                while (trial.present(empty)) empty++;
+                next[i] = trial.place(empty++);
+            }
+        }
+        return next;
+    }
+
+    private static int[] footprint(Round b, Round.Place[] places) {
+        int[] points = new int[b.remaining()];
         int n = 0;
-        for (int id = 0; id < b.total(); id++) if (b.present(id))
-            before[n++] = b.place(id).x * 65536 + b.place(id).y;
-        n = 0;
-        for (int i = 0; i < field.length; i++) if (use[i])
-            after[n++] = field[i].x * 65536 + field[i].y;
-        Arrays.sort(before);
-        Arrays.sort(after);
-        return Arrays.equals(before, after);
+        for (int i = 0; i < b.total(); i++) if (b.present(i))
+            points[n++] = places[i].x * 65536 + places[i].y;
+        Arrays.sort(points);
+        return points;
     }
 
     // The first layer has seven bands. Give each band the opposite parity to
@@ -385,6 +405,14 @@ final class Layouts {
                 top = Math.min(top, p.y);
                 bottom = Math.max(bottom, p.y);
             }
+        }
+
+        boolean clearOfPiles(Round.Place[] places) {
+            for (Round.Place p : places) {
+                if (p.pile != 0 && p.x > left - UNIT && p.x < right + UNIT
+                        && p.y > top - UNIT && p.y < bottom + UNIT) return false;
+            }
+            return true;
         }
     }
 

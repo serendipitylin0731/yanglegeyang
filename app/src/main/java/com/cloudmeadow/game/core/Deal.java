@@ -62,7 +62,7 @@ public final class Deal {
     }
 
     /** Random topological traversal. Newly revealed faces get a chance to continue a run. */
-    private static int[] removalOrder(Round b, Random rnd) {
+    static int[] removalOrder(Round b, Random rnd) {
         int[] cover = b.blockers.clone();
         ArrayList<Integer> open = new ArrayList<>();
         for (int i = 0; i < b.total(); i++) if (b.exposed(i)) open.add(i);
@@ -112,8 +112,8 @@ public final class Deal {
 
     /** Change the footprint and solve the new cover graph with the existing
      * stock. Prefer an early way to finish existing pairs in the tray. */
-    static void shuffle(Round b, Random rnd, Piles layout) {
-        b.rearrange(Layouts.shuffle(b, rnd, layout));
+    static void shuffle(Round b, Random rnd) {
+        b.rearrange(Layouts.shuffle(b, rnd));
         int[] order = removalOrder(b, rnd);
         Map<Integer, Integer> stock = new LinkedHashMap<>();
         for (int id : order) {
