@@ -119,7 +119,9 @@ public final class GameInstrumentation extends Instrumentation {
                 && b.lost() == (game.find("again") != null), "wrong overflow panel");
     }
 
-    private void tap(String id) {
+    private void tap(String id) { tap(id, null); }
+
+    private void tap(String id, Runnable afterTap) {
         onUi(() -> {
             game.draw(canvas);
             MeadowView.Target target = game.find(id);
@@ -135,6 +137,7 @@ public final class GameInstrumentation extends Instrumentation {
             first.recycle();
             last.recycle();
             taps++;
+            if (afterTap != null) afterTap.run();
         });
     }
 
@@ -683,7 +686,9 @@ public final class GameInstrumentation extends Instrumentation {
                         "shade must cover the artwork and lip together");
                 needsShade = false;
             } else if (faces < board.remaining()) {
-                if (image == game.art.boardBlock) {
+                if (image == game.art.boardBlock && base != null) {
+                    check(dst.equals(base), "partial lip left its tile");
+                } else if (image == game.art.boardBlock || image == game.art.boardFace) {
                     check(base == null, "base without artwork");
                     while (next < board.total() && !board.present(next)) next++;
                     base = squares[next] = new RectF(dst);
@@ -692,7 +697,7 @@ public final class GameInstrumentation extends Instrumentation {
                             "changed face or draw order");
                     check(Math.abs(dst.width() / base.width() - .84f) < .001f
                             && Math.abs(dst.centerX() - base.centerX()) < .001f
-                            && Math.abs(dst.top + dst.width()/2 - (base.centerY() - base.height()/18f)) < .001f,
+                            && Math.abs(dst.top + dst.width()/2 - (base.centerY() - base.height()/36f)) < .001f,
                             "artwork offset");
                     needsShade = !board.exposed(next++);
                     faces++;
@@ -713,15 +718,34 @@ public final class GameInstrumentation extends Instrumentation {
             check((t != null) == r.exposed(id), "hidden or missing target in " + r.pattern);
             if (t == null) continue;
             check(t.area.equals(trace.squares[id]), "painted square and hitbox differ");
-            // Sample the painted lip after the entire next row has been drawn.
-            int x = Math.round(game.originX + t.area.centerX() * game.scale);
-            int y = Math.round(game.originY + (t.area.bottom - t.area.height() / 18f) * game.scale);
-            int lip = screen.getPixel(x, y);
-            check(Color.green(lip) > Color.red(lip) + 20 && Color.green(lip) > Color.blue(lip) + 80,
-                    "missing green lip on " + id + " in " + r.pattern);
+            checkLip(r, id, t.area);
             if (game.pileLayout() == Deal.Piles.SIDES) check(t.area.width() >= 38, "small tile on short screen");
             check(t.area.left > 0 && t.area.right < Ink.WIDTH && t.area.top > 86
                     && t.area.bottom < game.board.messageY() - 22, "outside play area " + r.pattern);
+        }
+    }
+
+    // Inspect both halves after *all* faces have been composited. A staggered
+    // neighbour can hide just one half, independent of their paint order.
+    private void checkLip(Round r, int id, RectF tile) {
+        Round.Place p = r.place(id);
+        int y = Math.round(game.originY + (tile.bottom - tile.height() / 18) * game.scale);
+        for (int side = -1; side <= 1; side += 2) {
+            float offset = side * .30f;
+            float sample = p.x + offset * Round.UNIT;
+            boolean flush = false;
+            for (int j = 0; j < r.total(); j++) {
+                Round.Place q = r.place(j);
+                if (r.present(j) && q.y == p.y + Round.UNIT && Math.abs(q.x - sample) < Round.UNIT / 2
+                        && q.pile == p.pile && q.layer == p.layer) {
+                    flush = true;
+                    break;
+                }
+            }
+            int x = Math.round(game.originX + (tile.centerX() + offset * tile.width()) * game.scale);
+            int pixel = screen.getPixel(x, y);
+            boolean green = Color.green(pixel) > Color.red(pixel) + 20 && Color.green(pixel) > Color.blue(pixel) + 80;
+            check(green != flush, "wrong lip on " + id + " side " + side + " in " + r.pattern);
         }
     }
 
@@ -754,6 +778,7 @@ public final class GameInstrumentation extends Instrumentation {
     private void layouts(boolean capture) throws Exception {
         boolean[] seen = new boolean[Deal.PATTERNS.length];
         int unique = 0;
+        boolean checkedLayers = false;
         onUi(() -> {
             int[] types = new int[Deal.KINDS];
             for (int i = 0; i < types.length; i++) types[i] = i;
@@ -787,8 +812,11 @@ public final class GameInstrumentation extends Instrumentation {
                 checkSurface();
                 check(Arrays.equals(targets, tileTargets(r)), "shuffle changed tap targets");
             });
+            if (!checkedLayers) checkedLayers = checkDifferentLayers(r);
         }
         check(unique == seen.length, "missing motifs");
+        check(checkedLayers, "no touching pair across layers");
+        checkJoinedTiles();
         checkPartialReveal();
         checkShuffleAnimation();
     }
@@ -803,16 +831,15 @@ public final class GameInstrumentation extends Instrumentation {
         RectF[] targets = tileTargets(r);
         RectF spot = game.find("park-" + r.parked.get(0)).area;
         onUi(() -> player.reducedMotion = false);
-        tap("tool-4");
-        SystemClock.sleep(520);
-        // Inspect the very same frame. Encoding the screenshot can take
-        // longer than the rest of the animation on a slower device.
-        onUi(() -> {
-            game.draw(canvas);
+        // Sample the middle frame before returning to the event queue. A
+        // slow emulator may already have finished the motion after a sleep.
+        tap("tool-4", () -> {
+            check(!r.available(Round.SHUFFLE), "shuffle was not activated");
+            game.drawFrame(canvas, game.now + ShuffleMotion.DURATION / 2);
             check(game.targets.isEmpty(), "card selectable during shuffle");
         });
         writeImage("shuffle-circle", screen);
-        SystemClock.sleep(ShuffleMotion.DURATION - 500);
+        SystemClock.sleep(ShuffleMotion.DURATION);
         snapshot("shuffle-after");
         check(Arrays.equals(targets, tileTargets(r)), "animated shuffle changed tap targets");
         check(r.pattern == pattern && r.parked.size() == 3 && r.slots.size() == 1
@@ -821,6 +848,58 @@ public final class GameInstrumentation extends Instrumentation {
             player.reducedMotion = true;
             checkSurface();
         });
+    }
+
+    private boolean checkDifferentLayers(Round r) throws Exception {
+        for (int i = 0; i < r.total(); i++) if (r.exposed(i) && r.place(i).pile == 0) {
+            Round.Place p = r.place(i);
+            for (int j = 0; j < r.total(); j++) if (r.exposed(j) && r.place(j).pile == 0) {
+                Round.Place q = r.place(j);
+                if (p.layer == q.layer || q.y != p.y + Round.UNIT || Math.abs(q.x - p.x) >= Round.UNIT) continue;
+                snapshot("edge-layers");
+                RectF lower = new RectF(game.find("tile-" + j).area);
+                int x = (int) Math.ceil(game.originX + lower.left * game.scale);
+                int y = (int) Math.ceil(game.originY + lower.top * game.scale);
+                int w = (int) (lower.width() * game.scale) - 1;
+                Bitmap before = Bitmap.createBitmap(screen, x, y, w, w);
+                tap("tile-" + i);
+                frame();
+                check(!r.present(i) && game.find("tile-" + j).area.equals(lower), "lower hitbox changed");
+                Bitmap after = Bitmap.createBitmap(screen, x, y, w, w);
+                check(before.sameAs(after), "upper lip painted into a playable tile on another layer");
+                before.recycle();
+                after.recycle();
+                tap("tile-" + j);
+                check(!r.present(j), "lower tile not playable");
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void checkJoinedTiles() throws Exception {
+        onUi(game::start);
+        Round r = player.active();
+        for (int i = 0; i < r.total(); i++) if (r.exposed(i) && r.place(i).pile == 0) {
+            Round.Place p = r.place(i);
+            for (int j = 0; j < r.total(); j++) if (r.exposed(j)) {
+                Round.Place q = r.place(j);
+                if (q.layer != p.layer || q.x != p.x || q.y != p.y + Round.UNIT) continue;
+                snapshot("edge-joined");
+                RectF face = new RectF(game.find("tile-" + i).area);
+                checkLip(r, i, face);
+                tap("tile-" + j);
+                snapshot("edge-gap");
+                check(game.find("tile-" + i).area.equals(face), "face shifted after opening a gap");
+                checkLip(r, i, face);
+                tap("tool-2");
+                snapshot("edge-undo");
+                check(r.exposed(j), "neighbour missing after undo");
+                checkLip(r, i, face);
+                return;
+            }
+        }
+        throw new AssertionError("no touching pair");
     }
 
     private void checkPartialReveal() throws Exception {

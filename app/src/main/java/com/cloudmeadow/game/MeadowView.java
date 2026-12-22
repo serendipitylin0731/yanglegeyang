@@ -95,13 +95,17 @@ final class MeadowView extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
+        drawFrame(canvas, SystemClock.uptimeMillis());
+    }
+
+    void drawFrame(Canvas canvas, long frameTime) {
         float sw = getWidth() - leftInset - rightInset, sh = getHeight() - topInset - bottomInset;
         if (sw <= 0 || sh <= 0) return;
         scale = Math.min(sw / WIDTH, sh / 614f);
         h = Math.min(965, sh / scale);
         originX = leftInset + (sw - scale * WIDTH) / 2;
         originY = topInset + (sh - scale * h) / 2;
-        now = SystemClock.uptimeMillis();
+        now = frameTime;
         animating = false;
         targets.clear();
         canvas.save();

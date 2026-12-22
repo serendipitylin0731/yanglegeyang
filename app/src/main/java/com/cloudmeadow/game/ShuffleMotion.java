@@ -78,7 +78,7 @@ final class ShuffleMotion {
             float circleX = radius * (float) Math.cos(tile.angle + turn);
             float circleY = mid + radius * (float) Math.sin(tile.angle + turn);
             board.boardTile(tile.face, Ink.CX + x + (circleX - x) * ring,
-                    y + (circleY - y) * ring, size, b.exposed(id) ? 0 : shade);
+                    y + (circleY - y) * ring, size, b.exposed(id) ? 0 : shade, 0, Round.UNIT);
         }
     }
 }

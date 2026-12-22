@@ -33,7 +33,7 @@ import java.util.Set;
 final class Art extends SQLiteOpenHelper {
     private final AssetManager assets;
     final Bitmap field, block, shade;
-    final Bitmap boardBlock;
+    final Bitmap boardBlock, boardFace;
     final Typeface display;
     private final List<String[]> skins = new ArrayList<>(), themes = new ArrayList<>();
     private final List<Extra> moreSkins = new ArrayList<>();
@@ -68,6 +68,8 @@ final class Art extends SQLiteOpenHelper {
         Canvas base = new Canvas(boardBlock);
         base.drawColor(block.getPixel(1, block.getWidth() / 2));
         base.drawBitmap(block, 0, 0, null);
+        // The square above the green lip fills any section joined to another brick.
+        boardFace = Bitmap.createBitmap(boardBlock, 0, 0, block.getWidth(), block.getWidth());
         loadIndex("art/skins.tsv", skins);
         loadIndex("art/themes.tsv", themes);
         for (String[] s : skins) embedded.add(s[3]);

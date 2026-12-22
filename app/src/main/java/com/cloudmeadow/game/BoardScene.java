@@ -7,6 +7,7 @@ import com.cloudmeadow.game.core.Player;
 import com.cloudmeadow.game.core.Round;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import static com.cloudmeadow.game.Ink.*;
@@ -23,6 +24,7 @@ final class BoardScene {
     private static final String[] TOOL_NAMES = {"移出", "撤回", "洗牌"};
     private float step, mid, trayY, reserveY;
     private Round.Place measured;
+    private int[][] joins;
     private ShuffleMotion shuffle;
     private float pitch, fieldY;
     private float boardColumns, boardRows;
@@ -63,6 +65,7 @@ final class BoardScene {
             }
             boardColumns = 1 + 2f * halfWidth / Round.UNIT;
             boardRows = 1.16f + 2f * halfHeight / Round.UNIT;
+            joins = bottomJoins(b);
             measured = b.place(0);
         }
         step = Math.min(54, Math.min((WIDTH - 16) / boardColumns, (end - top) / boardRows));
@@ -110,11 +113,51 @@ final class BoardScene {
         if (covered) u.image(art.shade, x, center, width, width * 1.125f, 255);
     }
 
-    void boardTile(int type, float x, float y, float size, int shadeAlpha) {
-        // Fit the entire brick inside its hitbox. The lip takes the bottom
-        // 15 of 135 pixels, so center the undistorted artwork on the upper 8/9.
-        u.square(art.boardBlock, x, y, size, 255);
-        artwork(type, x, y - size / 18f, size * .84f);
+    // Neighbours depend only on position. Test presence at draw time so
+    // picking and undoing immediately update the edge, in either paint order.
+    private static int[][] bottomJoins(Round b) {
+        int[][] result = new int[b.total()][];
+        int[] ids = new int[b.total()];
+        for (int i = 0; i < b.total(); i++) {
+            Round.Place p = b.place(i);
+            int n = 0;
+            for (int j = 0; j < b.total(); j++) {
+                Round.Place q = b.place(j);
+                if (p.pile == q.pile && p.layer == q.layer && q.y == p.y + Round.UNIT
+                        && Math.abs(q.x - p.x) < Round.UNIT) ids[n++] = j;
+            }
+            result[i] = Arrays.copyOf(ids, n);
+        }
+        return result;
+    }
+
+    private void placedTile(Round b, int id, float cx, float cy, boolean open) {
+        // Equal-width neighbours can join only from the left or the right.
+        // What remains between them is the visible part of this tile's lip.
+        int left = 0, right = Round.UNIT;
+        for (int j : joins[id]) if (b.present(j)) {
+            int dx = b.place(j).x - b.place(id).x;
+            if (dx <= 0) left = Math.max(left, dx + Round.UNIT);
+            else right = Math.min(right, dx);
+        }
+        boardTile(b.face(id), cx, cy, pitch, open ? 0 : 255, left, right);
+    }
+
+    void boardTile(int type, float x, float y, float size, int shadeAlpha, int left, int right) {
+        // Both surfaces fit the same square. A lip never projects into the
+        // next hitbox, including when a different layer touches this one.
+        boolean joined = left > 0 || right < Round.UNIT;
+        u.square(joined ? art.boardFace : art.boardBlock, x, y, size, 255);
+        if (joined && left < right) {
+            float x0 = x - size / 2;
+            u.c.save();
+            u.c.clipRect(x0 + size * left / Round.UNIT, y - size / 2,
+                    x0 + size * right / Round.UNIT, y + size / 2);
+            u.square(art.boardBlock, x, y, size, 255);
+            u.c.restore();
+        }
+        // Keep the icon anchored when a neighbour is removed or restored.
+        artwork(type, x, y - size / 36f, size * .84f);
         if (shadeAlpha > 0) u.square(art.shade, x, y, size, shadeAlpha);
     }
 
@@ -143,7 +186,7 @@ final class BoardScene {
             Round.Place pt = b.place(i);
             float cx = x(pt), cy = y(pt);
             boolean open = b.exposed(i);
-            boardTile(b.face(i), cx, cy, pitch, open ? 0 : 255);
+            placedTile(b, i, cx, cy, open);
             if (!open) continue;
             if (pt.pile != 0 && left[pt.pile] > 1) {
                 u.badge(Integer.toString(left[pt.pile]), cx + (cx < CX ? -1 : 1) * pitch * .37f,
