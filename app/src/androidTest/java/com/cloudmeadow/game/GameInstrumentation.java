@@ -73,7 +73,8 @@ public final class GameInstrumentation extends Instrumentation {
                 case "reopen": reopen(); break;
                 case "pasture": pasture(); break;
                 case "music": music(); break;
-                case "layouts": layouts(); break;
+                case "layouts": layouts(true); break;
+                case "shuffle": layouts(false); break;
                 default: throw new AssertionError(phase);
             }
             onUi(() -> { game.save(); activity.finish(); });
@@ -726,7 +727,24 @@ public final class GameInstrumentation extends Instrumentation {
         return count;
     }
 
-    private void layouts() throws Exception {
+    private void captureLayers(Round r) throws Exception {
+        snapshot("layout-" + r.pattern);
+        byte[] initial = player.encode();
+        for (int layer = 1; layer <= 3; layer++) {
+            int skip = layer;
+            onUi(() -> TestPath.belowLayers(r, skip, this::checkSurface));
+            // This is a diagram of the board. The tray and progress bar
+            // have no meaning when entire layers are lifted together.
+            int top = Math.round(game.originY + 82 * game.scale);
+            int bottom = Math.round(game.originY + (game.board.messageY() - 24) * game.scale);
+            Bitmap field = Bitmap.createBitmap(screen, 0, top, screen.getWidth(), bottom - top);
+            writeImage("layer" + layer + "-" + r.pattern, field);
+            field.recycle();
+        }
+        check(Arrays.equals(initial, player.encode()), "cross-section changed saved round");
+    }
+
+    private void layouts(boolean capture) throws Exception {
         boolean[] seen = new boolean[Deal.PATTERNS.length];
         int unique = 0;
         onUi(() -> {
@@ -747,26 +765,13 @@ public final class GameInstrumentation extends Instrumentation {
             if (seen[r.pattern]) continue;
             seen[r.pattern] = true;
             unique++;
-            snapshot("layout-" + r.pattern);
-            byte[] initial = player.encode();
-            for (int layer = 1; layer <= 3; layer++) {
-                int skip = layer;
-                onUi(() -> TestPath.belowLayers(r, skip, this::checkSurface));
-                // This is a diagram of the board. The tray and progress bar
-                // have no meaning when entire layers are lifted together.
-                int top = Math.round(game.originY + 82 * game.scale);
-                int bottom = Math.round(game.originY + (game.board.messageY() - 24) * game.scale);
-                Bitmap field = Bitmap.createBitmap(screen, 0, top, screen.getWidth(), bottom - top);
-                writeImage("layer" + layer + "-" + r.pattern, field);
-                field.recycle();
-            }
-            check(Arrays.equals(initial, player.encode()), "cross-section changed saved round");
+            if (capture) captureLayers(r);
             List<Integer> path = TestPath.route(r, player.pool(), -1);
             onUi(() -> {
                 for (int i = 0; i < 135; i++) check(player.pick(path.get(i)), "halfway move");
                 checkSurface();
             });
-            snapshot("halfway-" + r.pattern);
+            if (capture) snapshot("halfway-" + r.pattern);
             onUi(() -> {
                 check(r.use(Round.UNDO), "undo reveal");
                 checkSurface();
@@ -796,8 +801,13 @@ public final class GameInstrumentation extends Instrumentation {
         onUi(() -> player.reducedMotion = false);
         tap("tool-4");
         SystemClock.sleep(520);
-        snapshot("shuffle-circle");
-        onUi(() -> check(game.targets.isEmpty(), "card selectable during shuffle"));
+        // Inspect the very same frame. Encoding the screenshot can take
+        // longer than the rest of the animation on a slower device.
+        onUi(() -> {
+            game.draw(canvas);
+            check(game.targets.isEmpty(), "card selectable during shuffle");
+        });
+        writeImage("shuffle-circle", screen);
         SystemClock.sleep(ShuffleMotion.DURATION - 500);
         snapshot("shuffle-after");
         check(Math.abs(countTargets(r, newPiles) - open) <= 3, "animated shuffle target count");
