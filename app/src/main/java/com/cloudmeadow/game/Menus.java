@@ -76,7 +76,7 @@ final class Menus {
         u.text("首次满槽可复活移出 3 张，再满就失败", CX, top + 208, 15, DARK);
         u.box(CX, top + 321, 314, 164, 18, 0xfffff0cd);
         String[] names = {"移出","撤回","洗牌"};
-        String[] tips = {"暂存最左 3 张，叠放时先取上层","还原上一步，包括刚消掉的牌","按本局模板重新排列桌上的牌"};
+        String[] tips = {"暂存最左 3 张，叠放时先取上层","还原上一步，包括刚消掉的牌","只打乱图案，牌的位置不变"};
         for (int i = 0; i < 3; i++) {
             float y = top + 267 + i * 39;
             u.box(79, y, 57, 29, 12, i == 0 ? 0xffb3e698 : i == 1 ? 0xffffda6d : 0xffb6e4fb);

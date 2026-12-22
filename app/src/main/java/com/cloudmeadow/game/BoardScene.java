@@ -62,16 +62,16 @@ final class BoardScene {
                 halfHeight = Math.max(halfHeight, Math.abs(b.place(i).y));
             }
             boardColumns = 1 + 2f * halfWidth / Round.UNIT;
-            boardRows = 1.28f + 2f * halfHeight / Round.UNIT;
+            boardRows = 1.16f + 2f * halfHeight / Round.UNIT;
             measured = b.place(0);
         }
         step = Math.min(54, Math.min((WIDTH - 16) / boardColumns, (end - top) / boardRows));
-        mid = (top + end) / 2 - step * .0625f;
+        mid = (top + end) / 2;
         header(b);
         if (shuffle != null && (p.reducedMotion || shuffle.finished(v.now))) shuffle = null;
         if (shuffle == null) layout(b);
         else {
-            shuffle.draw(this, v.now, step, mid, Math.min(WIDTH, end - top) * .373f);
+            shuffle.draw(this, b, v.now, step, mid, Math.min(WIDTH, end - top) * .373f);
             v.animateFrame();
         }
         reserve(b);
@@ -100,12 +100,25 @@ final class BoardScene {
     }
 
     void card(int type, float x, float y, float width) {
-        u.image(art.block, x, y + width * .0625f, width, width * 1.125f, 255);
-        artwork(type, x, y, width);
+        card(type, x, y, width, false);
     }
 
-    private void artwork(int type, float x, float y, float width) {
-        float side = width * .89f;
+    private void card(int type, float x, float y, float width, boolean covered) {
+        float center = y + width * .0625f;
+        u.image(art.block, x, center, width, width * 1.125f, 255);
+        artwork(type, x, y, width * .89f);
+        if (covered) u.image(art.shade, x, center, width, width * 1.125f, 255);
+    }
+
+    void boardTile(int type, float x, float y, float size, int shadeAlpha) {
+        // Fit the entire brick inside its hitbox. The lip takes the bottom
+        // 15 of 135 pixels, so center the undistorted artwork on the upper 8/9.
+        u.square(art.boardBlock, x, y, size, 255);
+        artwork(type, x, y - size / 18f, size * .84f);
+        if (shadeAlpha > 0) u.square(art.shade, x, y, size, shadeAlpha);
+    }
+
+    private void artwork(int type, float x, float y, float side) {
         if (type >= art.baseTiles()) u.image(art.tile(type), x, y, side * .80f);
         else {
             // Built-in files have an extra transparent strip below the square.
@@ -123,21 +136,14 @@ final class BoardScene {
             fieldY -= 25 * t * t;
             v.animateFrame();
         }
-        // The decorative bottom lip cannot cover the clickable face in the next row.
         int[] left = new int[5];
-        for (int i = 0; i < b.total(); i++) if (b.present(i)) {
-            Round.Place pt = b.place(i);
-            left[pt.pile]++;
-            u.image(b.exposed(i) ? art.rim : art.dimRim, x(pt), y(pt) + pitch * .5625f,
-                    pitch, pitch * .125f, 255);
-        }
+        for (int i = 0; i < b.total(); i++) if (b.present(i)) left[b.place(i).pile]++;
         // The same square determines occlusion, paint and the actual tap target.
         for (int i = 0; i < b.total(); i++) if (b.present(i)) {
             Round.Place pt = b.place(i);
             float cx = x(pt), cy = y(pt);
             boolean open = b.exposed(i);
-            u.square(open ? art.face : art.dimFace, cx, cy, pitch);
-            artwork(b.face(i), cx, cy, pitch);
+            boardTile(b.face(i), cx, cy, pitch, open ? 0 : 255);
             if (!open) continue;
             if (pt.pile != 0 && left[pt.pile] > 1) {
                 u.badge(Integer.toString(left[pt.pile]), cx + (cx < CX ? -1 : 1) * pitch * .37f,
@@ -183,7 +189,7 @@ final class BoardScene {
                 int col = b.column(id);
                 boolean top = b.topOfReserve(id);
                 float x = CX + 26 + (col - 1) * 53, y = reserveY - 5;
-                card(b.face(id), x - (top ? 0 : 5), y + (top ? 0 : 3), 43);
+                card(b.face(id), x - (top ? 0 : 5), y + (top ? 0 : 3), 43, !top);
                 if (!top) continue;
                 boolean stacked = height[col] > 1;
                 if (stacked) u.badge("2", x + 16, y - 15, 8.8f, PINE);

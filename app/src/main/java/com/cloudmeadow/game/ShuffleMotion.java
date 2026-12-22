@@ -17,13 +17,10 @@ final class ShuffleMotion {
 
     private static final class Tile {
         final int face;
-        final Round.Place from;
         final double angle;
-        Round.Place to;
 
-        Tile(int face, Round.Place from, int index) {
+        Tile(int face, int index) {
             this.face = face;
-            this.from = from;
             // Spread consecutive cards around the ring so the top cards in
             // paint order stay legible even when the table has 270 cards.
             angle = index * GOLDEN_ANGLE;
@@ -37,7 +34,7 @@ final class ShuffleMotion {
         incoming = new Tile[b.remaining()];
         int n = 0;
         for (int id = 0; id < b.total(); id++) if (b.present(id)) {
-            outgoing[n] = new Tile(b.face(id), b.place(id), n);
+            outgoing[n] = new Tile(b.face(id), n);
             n++;
         }
     }
@@ -51,9 +48,7 @@ final class ShuffleMotion {
         }
         int n = 0;
         for (int id = 0; id < b.total(); id++) if (b.present(id)) {
-            Tile tile = byFace.get(b.face(id)).removeLast();
-            tile.to = b.place(id);
-            incoming[n++] = tile;
+            incoming[n++] = byFace.get(b.face(id)).removeLast();
         }
         start = now;
     }
@@ -65,7 +60,7 @@ final class ShuffleMotion {
         return t * t * (3 - 2 * t);
     }
 
-    void draw(BoardScene board, long now, float step, float mid, float radius) {
+    void draw(BoardScene board, Round b, long now, float step, float mid, float radius) {
         float t = (now - start) / (float) DURATION;
         boolean gathering = t < .5f;
         float ring = smooth((gathering ? t : 1 - t) / .32f);
@@ -73,12 +68,17 @@ final class ShuffleMotion {
         float pitch = gathering ? oldStep : step;
         float centreY = gathering ? oldMid : mid;
         float size = pitch + (Math.min(35, radius * .29f) - pitch) * ring;
-        for (Tile tile : gathering ? outgoing : incoming) {
-            Round.Place point = gathering ? tile.from : tile.to;
+        Tile[] tiles = gathering ? outgoing : incoming;
+        int shade = Math.round(255 * (1 - ring));
+        int n = 0;
+        for (int id = 0; id < b.total(); id++) if (b.present(id)) {
+            Tile tile = tiles[n++];
+            Round.Place point = b.place(id);
             float x = point.x * pitch / Round.UNIT, y = centreY + point.y * pitch / Round.UNIT;
             float circleX = radius * (float) Math.cos(tile.angle + turn);
             float circleY = mid + radius * (float) Math.sin(tile.angle + turn);
-            board.card(tile.face, Ink.CX + x + (circleX - x) * ring, y + (circleY - y) * ring, size);
+            board.boardTile(tile.face, Ink.CX + x + (circleX - x) * ring,
+                    y + (circleY - y) * ring, size, b.exposed(id) ? 0 : shade);
         }
     }
 }

@@ -89,11 +89,6 @@ public final class Round {
         rebuild();
     }
 
-    void rearrange(Place[] next) {
-        System.arraycopy(next, 0, places, 0, total());
-        mapOverlaps();
-    }
-
     void rebuild() {
         remaining = 0;
         Arrays.fill(blockers, 0);

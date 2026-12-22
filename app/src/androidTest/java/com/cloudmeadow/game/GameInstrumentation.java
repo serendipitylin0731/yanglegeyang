@@ -5,6 +5,7 @@ import android.app.Instrumentation;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
@@ -671,26 +672,32 @@ public final class GameInstrumentation extends Instrumentation {
     private final class BoardCanvas extends Canvas {
         private final Round board;
         private int next, faces;
+        private boolean needsShade;
         private RectF base;
         private final RectF[] squares;
         BoardCanvas(Round r) { super(screen); board = r; squares = new RectF[r.total()]; }
 
         @Override public void drawBitmap(Bitmap image, Rect src, RectF dst, Paint paint) {
-            if (faces < board.remaining()) {
-                if (image == game.art.face || image == game.art.dimFace) {
+            if (needsShade) {
+                check(image == game.art.shade && dst.equals(squares[next - 1]) && paint.getAlpha() == 255,
+                        "shade must cover the artwork and lip together");
+                needsShade = false;
+            } else if (faces < board.remaining()) {
+                if (image == game.art.boardBlock) {
                     check(base == null, "base without artwork");
                     while (next < board.total() && !board.present(next)) next++;
-                    check((image == game.art.face) == board.exposed(next), "wrong board shade");
                     base = squares[next] = new RectF(dst);
                 } else if (base != null) {
-                    check(image == game.art.tile(board.face(next++)) && paint.getAlpha() == 255,
+                    check(image == game.art.tile(board.face(next)) && paint.getAlpha() == 255,
                             "changed face or draw order");
-                    check(Math.abs(dst.width() / base.width() - .89f) < .001f
+                    check(Math.abs(dst.width() / base.width() - .84f) < .001f
                             && Math.abs(dst.centerX() - base.centerX()) < .001f
-                            && Math.abs(dst.top + dst.width()/2 - base.centerY()) < .001f, "artwork offset");
+                            && Math.abs(dst.top + dst.width()/2 - (base.centerY() - base.height()/18f)) < .001f,
+                            "artwork offset");
+                    needsShade = !board.exposed(next++);
                     faces++;
                     base = null;
-                }
+                } else check(image != game.art.shade, "extra shade on exposed tile");
             }
             super.drawBitmap(image, src, dst, paint);
         }
@@ -700,31 +707,31 @@ public final class GameInstrumentation extends Instrumentation {
         Round r = player.active();
         BoardCanvas trace = new BoardCanvas(r);
         game.draw(trace);
-        check(trace.faces == r.remaining(), "missing face");
+        check(trace.faces == r.remaining() && !trace.needsShade, "missing face or shade");
         for (int id = 0; id < r.total(); id++) {
             MeadowView.Target t = game.find("tile-" + id);
             check((t != null) == r.exposed(id), "hidden or missing target in " + r.pattern);
             if (t == null) continue;
             check(t.area.equals(trace.squares[id]), "painted square and hitbox differ");
+            // Sample the painted lip after the entire next row has been drawn.
+            int x = Math.round(game.originX + t.area.centerX() * game.scale);
+            int y = Math.round(game.originY + (t.area.bottom - t.area.height() / 18f) * game.scale);
+            int lip = screen.getPixel(x, y);
+            check(Color.green(lip) > Color.red(lip) + 20 && Color.green(lip) > Color.blue(lip) + 80,
+                    "missing green lip on " + id + " in " + r.pattern);
             if (game.pileLayout() == Deal.Piles.SIDES) check(t.area.width() >= 38, "small tile on short screen");
             check(t.area.left > 0 && t.area.right < Ink.WIDTH && t.area.top > 86
                     && t.area.bottom < game.board.messageY() - 22, "outside play area " + r.pattern);
         }
     }
 
-    private int countTargets(Round r, RectF[] piles) {
-        int count = 0;
+    private RectF[] tileTargets(Round r) {
+        RectF[] targets = new RectF[r.total()];
         for (int id = 0; id < r.total(); id++) {
             MeadowView.Target target = game.find("tile-" + id);
-            if (target == null) continue;
-            count++;
-            int pile = r.place(id).pile;
-            if (pile != 0) {
-                check(piles[pile] == null, "two targets in one pile");
-                piles[pile] = new RectF(target.area);
-            }
+            if (target != null) targets[id] = new RectF(target.area);
         }
-        return count;
+        return targets;
     }
 
     private void captureLayers(Round r) throws Exception {
@@ -775,12 +782,10 @@ public final class GameInstrumentation extends Instrumentation {
             onUi(() -> {
                 check(r.use(Round.UNDO), "undo reveal");
                 checkSurface();
-                RectF[] piles = new RectF[5], newPiles = new RectF[5];
-                int open = countTargets(r, piles);
+                RectF[] targets = tileTargets(r);
                 check(r.use(Round.SHUFFLE), "shuffle halfway");
                 checkSurface();
-                check(Math.abs(countTargets(r, newPiles) - open) <= 3, "shuffle changed too many tap targets");
-                check(Arrays.equals(piles, newPiles), "shuffle shifted a visible pile");
+                check(Arrays.equals(targets, tileTargets(r)), "shuffle changed tap targets");
             });
         }
         check(unique == seen.length, "missing motifs");
@@ -795,8 +800,7 @@ public final class GameInstrumentation extends Instrumentation {
         for (int i = 0; i < 4; i++) tap("tile-" + open(r));
         tap("tool-1");
         snapshot("shuffle-before");
-        RectF[] piles = new RectF[5], newPiles = new RectF[5];
-        int open = countTargets(r, piles);
+        RectF[] targets = tileTargets(r);
         RectF spot = game.find("park-" + r.parked.get(0)).area;
         onUi(() -> player.reducedMotion = false);
         tap("tool-4");
@@ -810,8 +814,7 @@ public final class GameInstrumentation extends Instrumentation {
         writeImage("shuffle-circle", screen);
         SystemClock.sleep(ShuffleMotion.DURATION - 500);
         snapshot("shuffle-after");
-        check(Math.abs(countTargets(r, newPiles) - open) <= 3, "animated shuffle target count");
-        check(Arrays.equals(piles, newPiles), "animated shuffle shifted a pile");
+        check(Arrays.equals(targets, tileTargets(r)), "animated shuffle changed tap targets");
         check(r.pattern == pattern && r.parked.size() == 3 && r.slots.size() == 1
                 && spot.equals(game.find("park-" + r.parked.get(0)).area), "shuffle moved reserve");
         onUi(() -> {
