@@ -16,7 +16,7 @@ unsigned=app/build/outputs/apk/release/app-release-unsigned.apk
 version=$("$bt/aapt" dump badging "$unsigned" | sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p")
 : "${version:?Cannot read version}"
 name="ZhuLeGeZhu-$version.apk"
-mkdir -p dist build
+mkdir -p dist build/checksums
 "$bt/zipalign" -f -P 16 4 "$unsigned" build/meadow-aligned.apk
 "$bt/apksigner" sign --ks "$keys/meadow.p12" --ks-key-alias meadow \
   --ks-pass "file:$keys/password" --v4-signing-enabled false \
@@ -29,4 +29,10 @@ if grep -q '^uses-permission' <<<"$permissions"; then
   echo "Unexpected permission in the offline app. Check the merged manifest." >&2
   exit 1
 fi
-(cd dist && sha256sum "$name" > "$name.sha256" && sha256sum -c "$name.sha256")
+# Keep the APK archive separate from the checksums uploaded to Releases.
+(
+  cd dist
+  checksum="../build/checksums/$name.sha256"
+  sha256sum "$name" > "$checksum"
+  sha256sum -c "$checksum"
+)

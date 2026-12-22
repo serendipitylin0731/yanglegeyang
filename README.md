@@ -126,10 +126,10 @@ tools/device-test.sh emulator-5554
 ```sh
 tools/release.sh
 python3 tools/bundle.py inputs --verify-apk dist/ZhuLeGeZhu-1.4.3.apk
-(cd dist && sha256sum -c ZhuLeGeZhu-1.4.3.apk.sha256)
+(cd dist && sha256sum -c ../build/checksums/ZhuLeGeZhu-1.4.3.apk.sha256)
 ```
 
-构建脚本会对齐并签名 APK，校验签名、检查权限并生成 SHA-256 校验文件。第二条命令会逐项比对 APK 内的皮肤、砖块、公共底板、遮罩、索引和音乐与输入文件是否一致。
+构建脚本会对齐并签名 APK，校验签名并检查权限。`dist/` 只保留各版本的签名 APK。配套的 SHA-256 校验文件写入 `build/checksums/`。第二条命令会逐项比对 APK 内的皮肤、砖块、公共底板、遮罩、索引和音乐与输入文件是否一致。
 
 ## 素材说明
 
