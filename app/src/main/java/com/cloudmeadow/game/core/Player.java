@@ -82,13 +82,13 @@ public final class Player {
     }
 
     /** A fresh round is distinct from resuming the existing one, even after a loss. */
-    public boolean start() { return start(false); }
+    public boolean start() { return start(Deal.Piles.ROW); }
 
-    public boolean start(boolean sidePiles) {
+    public boolean start(Deal.Piles layout) {
         if (justWon()) return false;
         if (unusedPatterns == 0) unusedPatterns = Deal.ALL;
         int next = Deal.choose(random, unusedPatterns, priorPattern);
-        active = Deal.build(random.nextLong(), pool, next, null, sidePiles);
+        active = Deal.build(random.nextLong(), pool, next, null, layout);
         unusedPatterns &= ~(1L << next);
         priorPattern = active.pattern;
         return true;

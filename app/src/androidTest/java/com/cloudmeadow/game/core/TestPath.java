@@ -48,4 +48,26 @@ public final class TestPath {
             round.faces[id] = original;
         }
     }
+
+    /** Show a cross-section without consuming a pick, a prop or any outside
+     * pile. Restore the exact board before the next frame or the next save. */
+    public static void belowLayers(Round round, int layers, Runnable render) {
+        boolean[] previous = round.onBoard.clone();
+        int top = 0;
+        for (int id = 0; id < round.total(); id++) {
+            Round.Place pt = round.place(id);
+            if (pt.pile == 0) top = Math.max(top, pt.layer);
+        }
+        try {
+            for (int id = 0; id < round.total(); id++) {
+                Round.Place pt = round.place(id);
+                if (pt.pile == 0 && top - pt.layer < layers) round.onBoard[id] = false;
+            }
+            round.rebuild();
+            render.run();
+        } finally {
+            System.arraycopy(previous, 0, round.onBoard, 0, previous.length);
+            round.rebuild();
+        }
+    }
 }

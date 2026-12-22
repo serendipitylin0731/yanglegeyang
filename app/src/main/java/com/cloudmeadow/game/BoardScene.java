@@ -52,7 +52,7 @@ final class BoardScene {
         trayY = toolsY - Math.min(100, h * .132f);
         reserveY = trayY - 70;
         float end = reserveY - 28;
-        float top = Math.max(96, Math.min(167, h * .166f));
+        float top = 93;
         // Size the whole original footprint once. Removing an outside pile must
         // never move the remaining tap targets or change their size.
         if (measured != b.place(0)) {
@@ -65,7 +65,7 @@ final class BoardScene {
             boardRows = 1.28f + 2f * halfHeight / Round.UNIT;
             measured = b.place(0);
         }
-        step = Math.min(54, Math.min((WIDTH - 20) / boardColumns, (end - top) / boardRows));
+        step = Math.min(54, Math.min((WIDTH - 16) / boardColumns, (end - top) / boardRows));
         mid = (top + end) / 2 - step * .0625f;
         header(b);
         if (shuffle != null && (p.reducedMotion || shuffle.finished(v.now))) shuffle = null;
@@ -349,7 +349,7 @@ final class BoardScene {
         if (!b.available(tool)) { v.note("这个道具本局已用完"); return; }
         if (shuffle != null || b.full()) return;
         ShuffleMotion motion = tool == Round.SHUFFLE && !p.reducedMotion ? new ShuffleMotion(b, pitch, fieldY) : null;
-        if (!b.use(tool, v.sidePiles())) {
+        if (!b.use(tool, v.pileLayout())) {
             v.note(tool == Round.UNDO ? "刚拿过一张牌才能撤回" : tool == Round.MOVE_OUT ? "牌槽里还没有砖块" : "当前没有可交换的牌");
             return;
         }

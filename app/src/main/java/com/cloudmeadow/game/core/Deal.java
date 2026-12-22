@@ -15,6 +15,8 @@ public final class Deal {
     public static final int COPIES = 18;
     public static final int TOTAL = KINDS * COPIES;
 
+    public enum Piles { SIDES, ROW, SPLIT }
+
     private Deal() {}
 
     public static Round create(long seed, int[] tiles, int previousPattern) {
@@ -40,13 +42,13 @@ public final class Deal {
     // A seed and motif suffice to replay the construction in tests. The removal
     // order itself is never stored in a profile or consulted during play.
     static Round build(long seed, int[] tiles, int pattern, List<Integer> witness) {
-        return build(seed, tiles, pattern, witness, false);
+        return build(seed, tiles, pattern, witness, Piles.ROW);
     }
 
-    static Round build(long seed, int[] tiles, int pattern, List<Integer> witness, boolean sidePiles) {
+    static Round build(long seed, int[] tiles, int pattern, List<Integer> witness, Piles layout) {
         TileSet.validate(tiles);
         Random random = new Random(seed);
-        Round board = new Round(Layouts.build(random, pattern, sidePiles), pattern, seed);
+        Round board = new Round(Layouts.build(random, pattern, layout), pattern, seed);
         int[] order = removalOrder(board, random);
         List<Integer> groups = new ArrayList<>(TOTAL / 3);
         for (int face : tiles)
@@ -110,12 +112,8 @@ public final class Deal {
 
     /** Change the footprint and solve the new cover graph with the existing
      * stock. Prefer an early way to finish existing pairs in the tray. */
-    static void shuffle(Round b, Random rnd, boolean sidePiles) {
-        Round.Place[] places;
-        do {
-            places = Layouts.shuffle(b, rnd, sidePiles);
-        } while (sameFootprint(b, places));
-        b.rearrange(places);
+    static void shuffle(Round b, Random rnd, Piles layout) {
+        b.rearrange(Layouts.shuffle(b, rnd, layout));
         int[] order = removalOrder(b, rnd);
         Map<Integer, Integer> stock = new LinkedHashMap<>();
         for (int id : order) {
@@ -152,22 +150,5 @@ public final class Deal {
             b.faces[order[0]] = b.faces[order[j]];
             b.faces[order[j]] = tmp;
         }
-    }
-
-    private static boolean sameFootprint(Round b, Round.Place[] next) {
-        Map<Integer, Integer> counts = new LinkedHashMap<>();
-        for (int i = 0; i < b.total(); i++) if (b.present(i)) {
-            Round.Place p = b.place(i);
-            int key = (p.x << 16) | (p.y & 0xffff);
-            Integer n = counts.get(key);
-            counts.put(key, n == null ? 1 : n + 1);
-        }
-        for (int i = 0; i < b.total(); i++) if (b.present(i)) {
-            int key = (next[i].x << 16) | (next[i].y & 0xffff);
-            Integer n = counts.get(key);
-            if (n == null || n == 0) return false;
-            counts.put(key, n - 1);
-        }
-        return true;
     }
 }

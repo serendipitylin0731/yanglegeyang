@@ -39,8 +39,8 @@ public final class GameChecks {
                     if (Math.abs(p.layer - q.layer) == 1)
                         check(p.x != q.x || p.y != q.y, "adjacent layers coincide");
                     if (p.pile == 0) {
-                        int half = Round.UNIT / 2;
-                        check(overlapX % half == 0 && overlapY % half == 0, "not on half-grid");
+                        int tick = Round.UNIT / 8;
+                        check(overlapX % tick == 0 && overlapY % tick == 0, "not on grid");
                     }
                     if (q.layer > p.layer) {
                         check(j > i, "bad paint order");
@@ -64,9 +64,10 @@ public final class GameChecks {
         return w * h;
     }
 
-    // Rasterize the main field in quarters of a tile, counting each covered
-    // square only once, regardless of how many layers share it.
-    private static double checkOutline(Round board, int size, int depth) {
+    // One bit per depth band on an eighth-tile lattice. Count each point
+    // occupied by the remaining main field just once, even under a tall stack.
+    private static int[] checkOutline(Round board, int size, int depth) {
+        final int step = Round.UNIT / 8;
         int left = Integer.MAX_VALUE, top = left, right = Integer.MIN_VALUE, bottom = right;
         for (int id = 0; id < size; id++) {
             Round.Place p = board.place(id);
@@ -75,36 +76,35 @@ public final class GameChecks {
             top = Math.min(top, p.y);
             bottom = Math.max(bottom, p.y);
         }
-        int step = Round.UNIT / 2;
-        int width = (right - left) / step + 2, height = (bottom - top) / step + 2;
-        check(width >= 12 && height >= 12, "narrow opening");
-        int[] quarters = new int[width * height];
+        int width = (right - left) / step + 8, height = (bottom - top) / step + 8;
+        check(width >= 48 && height >= 48, "narrow opening");
+        int[] field = new int[width * height];
         for (int id = 0; id < size; id++) {
             Round.Place p = board.place(id);
-            check((p.x - left) % step == 0 && (p.y - top) % step == 0, "off-grid position");
-            int start = (p.y - top) / step * width + (p.x - left) / step;
             int level = depth - 1 - p.layer;
-            int band = level < 2 ? 1 : level == 2 ? 2 : level < 5 ? 4 : 8;
-            quarters[start] |= band;
-            quarters[start + 1] |= band;
-            quarters[start + width] |= band;
-            quarters[start + width + 1] |= band;
+            int grid = level < 4 ? Round.UNIT / 2 : step;
+            check((p.x - left) % grid == 0 && (p.y - top) % grid == 0, "off-grid position");
+            int start = (p.y - top) / step * width + (p.x - left) / step;
+            int band = 1 << Math.min(4, level);
+            for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++)
+                field[start + y * width + x] |= band;
         }
-        int opening = 0, middle = 0, core = 0;
-        for (int i = 0; i < quarters.length; i++) {
-            int bands = quarters[i];
+        int[] area = new int[4];
+        for (int i = 0; i < field.length; i++) {
+            int bands = field[i];
             int x = i % width, y = i / width;
-            if (x >= 2 && x < width - 2 && y >= 2 && y < height - 2)
-                check((bands & 1) != 0, "empty space inside opening");
-            check(bands == 0 || (bands & 1) != 0, "lower layers extend past opening");
-            check((bands & 8) == 0 || (bands & 4) != 0, "base outgrows named shape");
-            if ((bands & 1) != 0) opening++;
-            if ((bands & (2 | 4)) != 0) middle++;
-            if ((bands & 4) != 0) core++;
+            if (x >= 8 && x < width - 8 && y >= 8 && y < height - 8)
+                check((bands & 3) != 0, "empty space inside opening");
+            check(bands == 0 || (bands & 3) != 0, "lower layers extend past opening");
+            check((bands & 16) == 0 || (bands & 4) != 0, "deep stack outgrows third layer");
+            for (int d = 0; d < area.length; d++) if ((bands >> d) != 0) area[d]++;
         }
-        check(opening * 5 >= quarters.length * 4, "sparse opening");
-        check(core <= middle && middle < opening, "outline did not narrow");
-        return (double) opening / quarters.length;
+        check(area[0] * 100 >= 87 * field.length, "sparse opening");
+        check(area[0] > area[1] && area[1] > area[2] && area[2] > area[3], "no taper");
+        check(area[1] * 100 <= area[0] * 76, "second layer too broad");
+        check(area[2] * 100 <= area[0] * 53, "third layer too broad");
+        check(area[3] * 100 <= area[0] * 40, "core too broad");
+        return area;
     }
 
     private static void proveDeals(int trials) {
@@ -113,7 +113,8 @@ public final class GameChecks {
         int openSum = 0, peak = 0;
         long returns = 0, deep = 0, secondArea = 0, secondCapacity = 0;
         int exposedEdges = 0, fourWay = 0;
-        double fill = 0;
+        double[] proportions = new double[4];
+        long depthSum = 0, contact = 0, contactCapacity = 0;
         int faceSize = Round.UNIT * Round.UNIT;
         int[] countByFans = new int[5];
         int minDepth = 1000, maxDepth = 0;
@@ -125,8 +126,8 @@ public final class GameChecks {
             if (unused == 0) unused = Deal.ALL;
             int pattern = Deal.choose(RANDOM, unused, prev);
             unused &= ~(1L << pattern);
-            boolean sidePiles = (i & 1) == 1;
-            Round b = Deal.build(RANDOM.nextLong(), pool, pattern, path, sidePiles);
+            Deal.Piles layout = Deal.Piles.values()[i % 3];
+            Round b = Deal.build(RANDOM.nextLong(), pool, pattern, path, layout);
             check(prev != b.pattern, "repeated pattern");
             prev = b.pattern;
             check(b.total() == 270 && path.size() == 270, "size");
@@ -136,8 +137,8 @@ public final class GameChecks {
                 totals[b.face(id)]++;
                 Round.Place place = b.place(id);
                 piles[place.pile]++;
-                check(Math.abs(place.x) <= (sidePiles ? 100 : 84)
-                        && Math.abs(place.y) <= (sidePiles ? 72 : 96), "outside board bounds");
+                check(Math.abs(place.x) <= (layout == Deal.Piles.SIDES ? 100 : 72)
+                        && Math.abs(place.y) <= (layout == Deal.Piles.SIDES ? 72 : 101), "outside board bounds");
                 if (place.pile == 0) {
                     if (b.exposed(id)) coreOpen++;
                     depth = Math.max(depth, place.layer + 1);
@@ -151,9 +152,14 @@ public final class GameChecks {
             }
             check(kinds == 15, "wrong number of faces");
             for (int face : pool) check(totals[face] == 18, "wrong copy count");
-            check(coreOpen >= 30 && coreOpen <= 40, "surface size");
-            fill += checkOutline(b, piles[0], depth);
+            check(coreOpen >= 40 && coreOpen <= 47, "surface size");
+            check(depth >= 18 && depth <= 30, "depth");
+            depthSum += depth;
+            int[] occupied = checkOutline(b, piles[0], depth);
+            proportions[0] += occupied[0] / 64.0;
+            for (int d = 1; d < 4; d++) proportions[d] += (double) occupied[d] / occupied[0];
             int seams = 0, edges = 0, back = 0;
+            long overlapSum = 0;
             int firstTop = piles[0] - coreOpen;
             int firstSecond = firstTop;
             while (firstSecond > 0 && b.place(firstSecond - 1).layer == depth - 2) firstSecond--;
@@ -170,6 +176,9 @@ public final class GameChecks {
                     if (gap == 2 && q.x == place.x && q.y == place.y) back++;
                 }
                 check(covered * 2 >= faceSize && covered <= faceSize, "too little overlap with adjacent layer");
+                if (place.layer < depth - 4)
+                    check(covered * 4 >= 3 * faceSize, "loose deep stack");
+                overlapSum += covered;
                 if (id < firstSecond) {
                     deep++;
                     continue;
@@ -182,6 +191,9 @@ public final class GameChecks {
                 secondArea += covered;
                 secondCapacity += faceSize;
             }
+            check(overlapSum * 100 >= 84L * firstTop * faceSize, "loose main field");
+            contact += overlapSum;
+            contactCapacity += (long) firstTop * faceSize;
             check(seams > 0, "no fully supported seam");
             check(edges >= 4, "no visible steps at opening");
             check(back > 0, "no return to a position after an intervening layer");
@@ -210,8 +222,12 @@ public final class GameChecks {
         System.out.println("Solved " + trials + " dealt games without props, " + moves + " moves. "
                 + matchedInLastSlot + " last-slot clears. Peak tray " + peak);
         check(fourWay > 0, "missing four-way crossing");
-        System.out.println("Average open cards " + (openSum * 10 / trials) / 10.0 + ", opening footprint "
-                + Math.round(fill * 1000 / trials) / 10.0 + "%, four-way crossings " + fourWay);
+        System.out.printf(java.util.Locale.ROOT,
+                "Average open cards %.1f, opening %.2f square tiles, left after removing 1/2/3 layers %.1f%% / %.1f%% / %.1f%%.%n",
+                (double) openSum / trials, proportions[0] / trials, 100 * proportions[1] / trials,
+                100 * proportions[2] / trials, 100 * proportions[3] / trials);
+        System.out.printf(java.util.Locale.ROOT, "Mean depth %.2f, adjacent coverage %.2f%%, four-way crossings %d.%n",
+                (double) depthSum / trials, 100.0 * contact / contactCapacity, fourWay);
         System.out.println("Main depth " + minDepth + ".." + maxDepth + ", second layer covered "
                 + (1000L * secondArea / secondCapacity / 10.0) + "%, average partial faces "
                 + (exposedEdges * 10 / trials) / 10.0 + ", return after one intervening layer "
@@ -228,30 +244,38 @@ public final class GameChecks {
     private static void checkSidePiles() throws IOException {
         Player player = new Player(5, 128, new Random(113));
         for (int i = 0; i < Deal.PATTERNS.length; i++) {
-            check(player.start(true), "short-screen deal");
+            check(player.start(Deal.Piles.SIDES), "short-screen deal");
             Round wide = restore(player, 5).active();
             Round normal = Deal.build(wide.seed, player.pool(), wide.pattern, null);
-            check(Arrays.equals(wide.faces, normal.faces), "screen size changed faces");
-            boolean left = false, right = false;
+            Round tall = Deal.build(wide.seed, player.pool(), wide.pattern, null, Deal.Piles.SPLIT);
+            check(Arrays.equals(wide.faces, normal.faces) && Arrays.equals(tall.faces, normal.faces),
+                    "screen size changed faces");
+            geometry(tall);
+            geometry(normal);
+            geometry(wide);
+            boolean left = false, right = false, top = false, bottom = false;
             for (int id = 0; id < wide.total(); id++) {
                 Round.Place q = wide.place(id);
-                check(Arrays.equals(wide.below[id], normal.below[id]), "screen changed support graph");
+                check(Arrays.equals(wide.below[id], normal.below[id])
+                        && Arrays.equals(tall.below[id], normal.below[id]), "screen changed support graph");
                 if (q.pile == 0) continue;
+                top |= tall.place(id).y < 0;
+                bottom |= tall.place(id).y > 0;
                 left |= q.x < 0;
                 right |= q.x > 0;
                 check(Math.abs(q.x) >= 88, "pile inside main field");
             }
-            check(left && right, "piles must use both sides");
+            check(left && right && top && bottom, "outside piles must use both sides");
         }
-        System.out.println("Short screens retain all faces and dependencies across save and resume.");
+        System.out.println("Short and tall screens retain all faces and dependencies across save and resume.");
     }
 
-    // The named outline lies under four upper layers. Ignore depth, fan position and translation.
+    // The named outline lies under three upper layers. Ignore depth, fan position and translation.
     private static String outline(Round b, int symmetry) {
         int[] points = new int[b.total()];
         int count = 0, top = 0;
         for (int i = 0; i < b.total(); i++) if (b.place(i).pile == 0) top = Math.max(top, b.place(i).layer);
-        for (int i = 0; i < b.total(); i++) if (b.place(i).layer == top - 4 && b.place(i).pile == 0) {
+        for (int i = 0; i < b.total(); i++) if (b.place(i).layer == top - 3 && b.place(i).pile == 0) {
             Round.Place p = b.place(i);
             int x = (symmetry & 1) == 0 ? p.x : -p.x, y = (symmetry & 2) == 0 ? p.y : -p.y;
             points[count++] = (symmetry & 4) == 0 ? x * 512 + y : y * 512 + x;
@@ -446,11 +470,11 @@ public final class GameChecks {
     }
 
     private static void checkShuffle() throws IOException {
-        int[] sizes = {270, 269, 253, 216, 175, 135, 96, 55, 36, 35, 20, 10, 4, 3, 2};
+        int[] sizes = {270, 269, 253, 216, 175, 135, 96, 55, 36, 35, 33, 29, 21, 20, 10, 4, 3, 2};
         for (int n : sizes) {
             Player p = new Player(5, 128, RANDOM);
             for (int i = 0; i < Deal.PATTERNS.length; i++) {
-                boolean side = (i & 1) == 1;
+                Deal.Piles side = Deal.Piles.values()[i % 3];
                 check(p.start(side), "shuffle deal");
                 Round b = p.active();
                 List<Integer> path = new ArrayList<>();
@@ -466,6 +490,14 @@ public final class GameChecks {
                 Round copy = restore(p, 5).active();
                 check(footprint(copy).equals(footprint(b)) && Arrays.equals(b.faces, copy.faces)
                         && copy.pattern == pattern, "layout lost on save");
+                geometry(copy);
+
+                // Force an identical candidate, even for two remaining tiles.
+                long seed = (long) n * 113 + pattern;
+                copy.rearrange(Layouts.shuffle(copy, new Random(seed), side));
+                List<Integer> first = footprint(copy);
+                copy.rearrange(Layouts.shuffle(copy, new Random(seed), side));
+                check(!first.equals(footprint(copy)), "identical shuffle candidate");
                 geometry(copy);
             }
         }

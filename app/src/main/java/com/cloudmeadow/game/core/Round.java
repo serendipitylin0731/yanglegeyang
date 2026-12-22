@@ -94,7 +94,7 @@ public final class Round {
         mapOverlaps();
     }
 
-    private void rebuild() {
+    void rebuild() {
         remaining = 0;
         Arrays.fill(blockers, 0);
         for (int i = 0; i < total(); i++) if (onBoard[i]) {
@@ -201,9 +201,9 @@ public final class Round {
         return true;
     }
 
-    public boolean use(int tool) { return use(tool, false); }
+    public boolean use(int tool) { return use(tool, Deal.Piles.ROW); }
 
-    public boolean use(int tool, boolean sidePiles) {
+    public boolean use(int tool, Deal.Piles layout) {
         if (!usable(tool)) return false;
         if (tool == UNDO) {
             tray.clear();
@@ -218,7 +218,7 @@ public final class Round {
         } else if (tool == MOVE_OUT) {
             moveToReserve();
         } else {
-            Deal.shuffle(this, new Random(seed ^ (0x4f1bbcdcL * remaining) ^ tray.hashCode()), sidePiles);
+            Deal.shuffle(this, new Random(seed ^ (0x4f1bbcdcL * remaining) ^ tray.hashCode()), layout);
         }
         last = null;
         tools &= ~tool;

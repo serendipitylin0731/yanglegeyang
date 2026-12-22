@@ -159,9 +159,13 @@ public final class GameInstrumentation extends Instrumentation {
 
     private void snapshot(String name) throws Exception {
         frame();
+        writeImage(name, screen);
+    }
+
+    private void writeImage(String name, Bitmap source) throws Exception {
         File file = new File(activity.getFilesDir(), name + ".png");
         try (FileOutputStream out = new FileOutputStream(file)) {
-            check(screen.compress(Bitmap.CompressFormat.PNG, 100, out), "PNG");
+            check(source.compress(Bitmap.CompressFormat.PNG, 100, out), "PNG");
         }
     }
 
@@ -701,7 +705,7 @@ public final class GameInstrumentation extends Instrumentation {
             check((t != null) == r.exposed(id), "hidden or missing target in " + r.pattern);
             if (t == null) continue;
             check(t.area.equals(trace.squares[id]), "painted square and hitbox differ");
-            if (game.sidePiles()) check(t.area.width() >= 38, "small tile on short screen");
+            if (game.pileLayout() == Deal.Piles.SIDES) check(t.area.width() >= 38, "small tile on short screen");
             check(t.area.left > 0 && t.area.right < Ink.WIDTH && t.area.top > 86
                     && t.area.bottom < game.board.messageY() - 22, "outside play area " + r.pattern);
         }
@@ -719,7 +723,7 @@ public final class GameInstrumentation extends Instrumentation {
         // The previous phases may have stopped partway through a cycle.
         for (int attempt = 0; unique < seen.length && attempt < 2 * seen.length; attempt++) {
             onUi(() -> {
-                check(player.start(game.sidePiles()), "start surface");
+                check(player.start(game.pileLayout()), "start surface");
                 game.board.newRound();
                 game.show(GAME);
                 checkSurface();
@@ -729,6 +733,19 @@ public final class GameInstrumentation extends Instrumentation {
             seen[r.pattern] = true;
             unique++;
             snapshot("layout-" + r.pattern);
+            byte[] initial = player.encode();
+            for (int layer = 1; layer <= 3; layer++) {
+                int skip = layer;
+                onUi(() -> TestPath.belowLayers(r, skip, this::checkSurface));
+                // This is a diagram of the board. The tray and progress bar
+                // have no meaning when entire layers are lifted together.
+                int top = Math.round(game.originY + 82 * game.scale);
+                int bottom = Math.round(game.originY + (game.board.messageY() - 24) * game.scale);
+                Bitmap field = Bitmap.createBitmap(screen, 0, top, screen.getWidth(), bottom - top);
+                writeImage("layer" + layer + "-" + r.pattern, field);
+                field.recycle();
+            }
+            check(Arrays.equals(initial, player.encode()), "cross-section changed saved round");
             List<Integer> path = TestPath.route(r, player.pool(), -1);
             onUi(() -> {
                 for (int i = 0; i < 135; i++) check(player.pick(path.get(i)), "halfway move");
@@ -738,7 +755,7 @@ public final class GameInstrumentation extends Instrumentation {
             onUi(() -> {
                 check(r.use(Round.UNDO), "undo reveal");
                 checkSurface();
-                check(r.use(Round.SHUFFLE, game.sidePiles()), "shuffle halfway");
+                check(r.use(Round.SHUFFLE, game.pileLayout()), "shuffle halfway");
                 checkSurface();
             });
         }

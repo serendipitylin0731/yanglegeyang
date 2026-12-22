@@ -14,6 +14,7 @@ import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeProvider;
 
+import com.cloudmeadow.game.core.Deal;
 import com.cloudmeadow.game.core.Player;
 
 import java.util.ArrayDeque;
@@ -352,12 +353,13 @@ final class MeadowView extends View {
         show(Page.PRIZE);
     }
 
-    // Short screens have spare width beside the square field. Choose the pile
-    // positions once at deal time so resuming or resizing never moves them.
-    boolean sidePiles() { return h < 675; }
+    // Bind positions at deal time. A resize or a pick never moves an outside pile.
+    Deal.Piles pileLayout() {
+        return h < 710 ? Deal.Piles.SIDES : h < 853 ? Deal.Piles.ROW : Deal.Piles.SPLIT;
+    }
 
     void start() {
-        if (!p.start(sidePiles())) { show(Page.PRIZE); return; }
+        if (!p.start(pileLayout())) { show(Page.PRIZE); return; }
         chosen = -1;
         board.newRound();
         checkpoint();
