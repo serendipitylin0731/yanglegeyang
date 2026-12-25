@@ -28,8 +28,9 @@ final class Pasture {
             v.target("rewards", label, CX, 34, 162, 46, v::rewards);
         }
         u.logo(v.host.getString(R.string.app_name), h * .158f);
-        float centre = h * .441f;
-        float size = Math.min(197, h * .247f);
+        boolean continuing = p.canContinue();
+        float centre = h * (continuing ? .441f : .405f);
+        float size = Math.min(197, h * (continuing ? .247f : .234f));
         int left = -1, right = -1;
         if (p.wins() > 0) {
             for (int i = 0; i < art.skinCount(); i++) if (p.owned(i) > 0 && p.buddy != i) {
@@ -64,22 +65,24 @@ final class Pasture {
         u.daisy(86, centre + 58, 5);
         u.daisy(318, centre + 65, 8);
 
-        if (p.canContinue()) {
+        if (continuing) {
             float y = h * .594f;
-            String status = "已消除 " + p.active().cleared() + " / " + p.active().total() + " 张";
-            u.box(CX, y, 178, 31, 16, 0xdffffce9);
+            String status = p.active().difficulty.label + " · 已消除 " + p.active().cleared() + " / " + p.active().total() + " 张";
+            u.box(CX, y, 220, 31, 16, 0xdffffce9);
             u.strong(status, CX, y, 15, PINE);
+        } else {
+            v.menus.difficulties(h * .599f, false);
         }
         String title = v.playLabel();
-        float playY = h * (p.canContinue() ? .689f : .668f);
+        float playY = h * (continuing ? .689f : .735f);
         v.button("play", title, CX, playY, 258, Math.min(68, h * .091f), v::play);
         u.sparkle(CX - 102, playY, 10, CREAM);
         u.sparkle(CX + 102, playY, 10, CREAM);
-        if (p.canContinue()) {
+        if (continuing) {
             float retry = h * .789f;
             u.box(CX, retry, 126, 31, 16, 0xc6ffffe3);
             u.strong("新开一局", CX, retry, 16, PINE);
-            v.target("restart", "新开一局", CX, retry, 130, 40, () -> v.popup(REDEAL));
+            v.target("restart", "新开一局", CX, retry, 130, 40, v.menus::openRedeal);
         }
         float y = h * .902f;
         float height = Math.min(81, h * .105f);
@@ -162,7 +165,8 @@ final class Pasture {
         u.fit(art.skinName(v.adopted) + " 加入了羊群", CX, h * .582f, 23, DARK, WIDTH - 44);
         u.strong("羊群里有 " + p.wins() + " 只羊啦", CX, h * .649f, 17, PINE);
         if (p.pending()) v.button("next", "再领一只", CX, h * .775f, 242, 58, v::rewards);
-        else v.button("next", p.canContinue() ? "继续挑战" : "新开一局", CX, h * .775f, 242, 58, v::play);
+        else v.button("next", p.canContinue() ? "继续挑战" : "新开一局", CX, h * .775f, 242, 58,
+                p.canContinue() ? v::play : v.menus::openRedeal);
         v.chip("flock", "我的羊群", CX + 73, h * .90f, 134, 44, 0, () -> v.openGallery(FLOCK));
         v.chip("home", "回到牧场", CX - 73, h * .90f, 134, 44, 0, () -> v.show(HOME));
     }

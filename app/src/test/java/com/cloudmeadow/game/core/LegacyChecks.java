@@ -82,7 +82,8 @@ final class LegacyChecks {
                 || b.slots.get(0) != 107 || b.parked.get(0) != 106 || b.available(Round.SHUFFLE)
                 || b.available(Round.MOVE_OUT) || !b.use(Round.UNDO) || !b.exposed(107))
             throw new AssertionError("Old board or props changed");
-        if (!p.start() || p.active().total() != 270 || p.wins() != 1)
+        if (p.difficulty != Deal.Difficulty.NORMAL || !p.start() || p.active().total() != 180
+                || p.active().difficulty != Deal.Difficulty.NORMAL || p.wins() != 1)
             throw new AssertionError("New rules not applied after migration");
         p = Player.decode(example(true, 2), 5, 128);
         if (!p.pending() || p.canContinue() || p.start() || p.candidate(0) != 2 || p.candidate(1) != 1

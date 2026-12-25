@@ -76,6 +76,7 @@ public final class GameInstrumentation extends Instrumentation {
                 case "music": music(); break;
                 case "layouts": layouts(true); break;
                 case "shuffle": layouts(false); break;
+                case "difficulty": difficulty(); break;
                 default: throw new AssertionError(phase);
             }
             onUi(() -> { game.save(); activity.finish(); });
@@ -184,7 +185,7 @@ public final class GameInstrumentation extends Instrumentation {
         tap("ok");
         tap("settings");
         snapshot("settings");
-        check(game.find("mode-0") == null && player.music, "no difficulty selector");
+        check(player.music, "default music");
         tap("import");
         snapshot("materials");
         check(game.find("load-skins") == null && game.find("load-tiles") != null, "tile imports only");
@@ -265,6 +266,7 @@ public final class GameInstrumentation extends Instrumentation {
         tap("back");
         tap("discard");
         check(Arrays.equals(chosen, player.pool()), "discard");
+        tap("difficulty-2");
         tap("play");
         Round b = player.active();
         check(game.page == GAME && b.total() == 270, "first challenge");
@@ -775,11 +777,67 @@ public final class GameInstrumentation extends Instrumentation {
         check(Arrays.equals(initial, player.encode()), "cross-section changed saved round");
     }
 
+    private void difficulty() throws Exception {
+        freshHome();
+        check(player.difficulty == Deal.Difficulty.NORMAL && game.find("difficulty-1").label.contains("已选"),
+                "default normal");
+        onUi(() -> player.reducedMotion = true);
+        snapshot("choose");
+        tap("difficulty-0");
+        tap("play");
+        Round easy = player.active();
+        check(easy.difficulty == Deal.Difficulty.EASY && easy.total() == 135, "easy launch");
+        onUi(this::checkSurface);
+        snapshot("easy");
+        tap("tile-" + open(easy));
+        tap("home");
+        snapshot("continue-easy");
+        tap("restart");
+        tap("difficulty-2");
+        tap("cancel");
+        check(player.difficulty == Deal.Difficulty.EASY && player.active() == easy, "cancel changed round");
+        tap("play");
+        check(player.active() == easy && easy.remaining() == 134, "changed resumed difficulty");
+        tap("settings");
+        tap("restart");
+        tap("difficulty-1");
+        snapshot("redeal");
+        tap("confirm");
+        Round normal = player.active();
+        check(normal.difficulty == Deal.Difficulty.NORMAL && normal.total() == 180, "normal launch");
+        onUi(this::checkSurface);
+        snapshot("normal");
+        fillTray();
+        tap("decline");
+        tap("again");
+        tap("difficulty-2");
+        tap("confirm");
+        check(player.active().difficulty == Deal.Difficulty.HARD && player.active().total() == 270, "hard retry");
+        onUi(this::checkSurface);
+        snapshot("hard");
+        tap("home");
+        tap("restart");
+        tap("difficulty-0");
+        tap("confirm");
+        onUi(() -> {
+            Round b = player.active();
+            for (int id : TestPath.route(b, player.pool(), -1)) check(player.pick(id), "easy win");
+            game.rewards();
+        });
+        tap("pick-skin-1");
+        tap("adopt");
+        tap("next");
+        tap("difficulty-1");
+        tap("confirm");
+        check(player.active().total() == 180 && player.wins() == 1, "post-win difficulty");
+    }
+
     private void layouts(boolean capture) throws Exception {
         boolean[] seen = new boolean[Deal.PATTERNS.length];
         int unique = 0;
         boolean checkedLayers = false;
         onUi(() -> {
+            player.difficulty = Deal.Difficulty.HARD;
             int[] types = new int[Deal.KINDS];
             for (int i = 0; i < types.length; i++) types[i] = i;
             player.select(types);

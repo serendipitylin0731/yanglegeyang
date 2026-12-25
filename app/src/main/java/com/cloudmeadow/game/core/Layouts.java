@@ -111,10 +111,15 @@ final class Layouts {
 
     private Layouts() {}
 
-    static Round.Place[] build(Random rng, int pattern, Deal.Piles layout) {
-        int piles = 2 + rng.nextInt(3);
-        int sideCount = MIN_FAN_CARDS + rng.nextInt(MAX_FAN_CARDS - MIN_FAN_CARDS + 1);
-        List<Round.Place> result = mainField(rng, pattern, Deal.TOTAL - sideCount);
+    static Round.Place[] build(Random rng, int pattern, Deal.Piles layout, Deal.Difficulty difficulty) {
+        int piles = 2 + rng.nextInt(difficulty == Deal.Difficulty.EASY ? 2 : 3);
+        int sideCount;
+        switch (difficulty) {
+            case EASY: sideCount = 18 + rng.nextInt(4); break;
+            case NORMAL: sideCount = 26 + rng.nextInt(8); break;
+            default: sideCount = MIN_FAN_CARDS + rng.nextInt(MAX_FAN_CARDS - MIN_FAN_CARDS + 1);
+        }
+        List<Round.Place> result = mainField(rng, pattern, difficulty.total - sideCount);
         fans(result, rng, piles, sideCount, layout);
         return centred(result);
     }
@@ -148,7 +153,12 @@ final class Layouts {
         floors.add(third);
         floors.add(core);
         int left = count - surface.size() - second.size() - third.size() - core.size();
-        deepen(floors, core, left, rng);
+        if (left < 0) {
+            // Keep the opening intact if a large motif exceeds the easy board's budget.
+            floors.set(3, core.subList(0, core.size() + left));
+        } else {
+            deepen(floors, core, left, rng);
+        }
 
         boolean transpose = columns ^ (!motif.upright && rng.nextBoolean());
         int mirrorX = rng.nextBoolean() ? 1 : -1;

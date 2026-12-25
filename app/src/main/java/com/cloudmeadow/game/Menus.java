@@ -1,5 +1,6 @@
 package com.cloudmeadow.game;
 
+import com.cloudmeadow.game.core.Deal.Difficulty;
 import com.cloudmeadow.game.core.Player;
 
 import static com.cloudmeadow.game.Ink.*;
@@ -10,6 +11,8 @@ final class Menus {
     private final MeadowView v;
     private final Player p;
     private final Ink u;
+    private static final Difficulty[] DIFFICULTIES = Difficulty.values();
+    private Difficulty pendingDifficulty;
 
     Menus(MeadowView view) { v = view; u = view.u; p = v.p; }
     void draw() {
@@ -63,7 +66,7 @@ final class Menus {
         toggle("haptics", "触感反馈", top + 210, p.haptics, () -> p.haptics = !p.haptics);
         toggle("motion", "简化动效", top + 262, p.reducedMotion, () -> p.reducedMotion = !p.reducedMotion);
         v.chip("help", "玩法说明", CX - 76, top + 338, 138, 43, 0, () -> v.popup(HELP));
-        if (game) v.chip("restart", "新开一局", CX + 76, top + 338, 138, 43, 0, () -> v.popup(REDEAL));
+        if (game) v.chip("restart", "新开一局", CX + 76, top + 338, 138, 43, 0, this::openRedeal);
         else v.chip("import", "素材管理", CX + 76, top + 338, 138, 43, 0, () -> v.popup(IMPORT));
         v.button("resume", game ? "继续挑战" : "完成", CX, top + 405, 229, 49, v::closePopup);
     }
@@ -85,17 +88,59 @@ final class Menus {
         }
         u.strong("每种道具每局各 1 次", CX, top + 382, 14, PINE);
         u.text("清空所有砖块，从三只羊里选一只加入羊群", CX, top + 435, 14, BROWN);
-        u.text("每局自动保存，回到牧场可以继续挑战", CX, top + 459, 14, MUTED);
+        u.text("新开一局可选难度，继续挑战保留原难度", CX, top + 459, 14, MUTED);
         v.button("ok", "知道了", CX, top + 503, 207, 47, v::closePopup);
     }
 
+    void openRedeal() {
+        pendingDifficulty = p.difficulty;
+        v.popup(REDEAL);
+    }
+
+    // On the home screen this is an immediate preference. In the dialog it
+    // remains a draft until the player confirms replacing the current game.
+    void difficulties(float y, boolean draft) {
+        Difficulty selected = draft ? pendingDifficulty : p.difficulty;
+        for (Difficulty d : DIFFICULTIES) {
+            float x = CX + (d.ordinal() - 1) * 104;
+            boolean active = d == selected;
+            u.face(x, y, 95, 54, 17, active ? 0xffb1ec87 : CREAM,
+                    active ? 0xff59af57 : TAN, active ? PINE : BROWN, 4);
+            u.heading(d.label, x, y - 9, 20, active ? PINE : BROWN);
+            u.strong(d.total + " 张", x, y + 12, 13, active ? PINE : MUTED);
+            if (active) {
+                u.dot(x + 32, y - 13, 8, PINE);
+                u.tick(x + 32, y - 13, 9, WHITE);
+            }
+            v.target("difficulty-" + d.ordinal(), d.label + "，" + d.total + " 张" + (active ? "，已选" : ""),
+                    x, y + 2, 99, 60, () -> {
+                        if (draft) pendingDifficulty = d;
+                        else if (p.difficulty != d) {
+                            p.difficulty = d;
+                            v.checkpoint();
+                        }
+                    });
+        }
+    }
+
     private void redeal() {
-        float top = panel("新开一局吗？", 326);
-        u.image(v.art.skin(p.buddy), CX, top + 118, 103);
-        u.strong("本局进度将清空，羊群会保留", CX, top + 192, 16, BROWN);
-        u.text("使用已保存的搭配，三个道具全部补满", CX, top + 218, 14, MUTED);
-        v.chip("cancel", "再想想", CX - 75, top + 269, 127, 45, 0, v::closePopup);
-        v.chip("confirm", "新开一局", CX + 75, top + 269, 134, 45, 1, v::start);
+        boolean replacing = p.canContinue();
+        float top = panel(replacing ? "新开一局吗？" : "选择难度", 315);
+        difficulties(top + 118, true);
+        String hint;
+        switch (pendingDifficulty) {
+            case EASY: hint = "层数少，同图案更容易凑齐"; break;
+            case NORMAL: hint = "层数适中，图案分批出现"; break;
+            default: hint = "保留原版难度，层数多，图案更分散";
+        }
+        u.strong(hint, CX, top + 183, 15, PINE);
+        u.text(replacing ? "确认后会替换当前对局，羊群保留" : "每种道具各 1 次，每局可复活 1 次",
+                CX, top + 213, 14, BROWN);
+        v.chip("cancel", "取消", CX - 75, top + 260, 127, 45, 0, v::closePopup);
+        v.chip("confirm", "新开一局", CX + 75, top + 260, 134, 45, 1, () -> {
+            p.difficulty = pendingDifficulty;
+            v.start();
+        });
     }
 
     private void leaveEditor() {

@@ -16,9 +16,10 @@ import java.util.zip.CRC32;
 public final class Player {
     private static final int LEGACY = 0x4d570002;
     private static final int SINGLE_OFFER = 0x4d570003;
-    private static final int QUEUED_OFFERS = 0x4d570004;
     private static final int PATTERN_HISTORY = 0x4d570005;
-    private static final int VERSION = 0x4d570006;
+    private static final int REVIVAL = 0x4d570006;
+    private static final int DIFFICULTY = 0x4d570007;
+    private static final int VERSION = DIFFICULTY;
     private final Random random;
     private int priorPattern = -1;
     private long unusedPatterns = Deal.ALL;
@@ -30,6 +31,7 @@ public final class Player {
     private int[] appearance;
     private int faceCount;
     public int buddy;
+    public Deal.Difficulty difficulty = Deal.Difficulty.NORMAL;
     public boolean music = true, sound = true, haptics = true, reducedMotion;
     public boolean followNewest = true;
 
@@ -88,7 +90,7 @@ public final class Player {
         if (justWon()) return false;
         if (unusedPatterns == 0) unusedPatterns = Deal.ALL;
         int next = Deal.choose(random, unusedPatterns, priorPattern);
-        active = Deal.build(random.nextLong(), pool, next, null, layout);
+        active = Deal.build(random.nextLong(), pool, next, null, layout, difficulty);
         unusedPatterns &= ~(1L << next);
         priorPattern = active.pattern;
         return true;
@@ -162,8 +164,12 @@ public final class Player {
             for (int type : pool) out.writeInt(type);
             out.writeInt(rewards.size());
             for (int[] offer : rewards) for (int id : offer) out.writeInt(id);
+            out.writeByte(difficulty.ordinal());
             out.writeBoolean(active != null);
-            if (active != null) active.write(out);
+            if (active != null) {
+                out.writeByte(active.difficulty.ordinal());
+                active.write(out);
+            }
             out.writeLong(unusedPatterns);
             CRC32 crc = new CRC32();
             crc.update(bytes.toByteArray());
@@ -174,6 +180,13 @@ public final class Player {
         }
     }
 
+    private static Deal.Difficulty readDifficulty(DataInputStream in) throws IOException {
+        int index = in.readUnsignedByte();
+        Deal.Difficulty[] choices = Deal.Difficulty.values();
+        if (index >= choices.length) throw new IOException("Invalid difficulty");
+        return choices[index];
+    }
+
     public static Player decode(byte[] bytes, int skinCount, int faceCount) throws IOException {
         if (bytes.length < 12) throw new IOException("Empty profile");
         CRC32 crc = new CRC32();
@@ -182,7 +195,7 @@ public final class Player {
         int version = in.readInt();
         boolean legacy = version == LEGACY;
         boolean singleOffer = legacy || version == SINGLE_OFFER;
-        if (!singleOffer && version != QUEUED_OFFERS && version != PATTERN_HISTORY && version != VERSION)
+        if (version < LEGACY || version > VERSION)
             throw new IOException("Profile version");
         Player p = new Player(skinCount, faceCount);
         if (legacy) {
@@ -228,13 +241,15 @@ public final class Player {
             }
             p.rewards.addLast(offer);
         }
+        if (version >= DIFFICULTY) p.difficulty = readDifficulty(in);
         if (in.readBoolean()) {
             // Version 1.0 put two obsolete progression fields before the board payload.
             if (legacy && (in.readInt() != p.wins() + 1 || in.readUnsignedByte() > 2))
                 throw new IOException("Invalid legacy board");
-            p.active = Round.read(in, faceCount, version != VERSION);
+            Deal.Difficulty current = version >= DIFFICULTY ? readDifficulty(in) : Deal.Difficulty.HARD;
+            p.active = Round.read(in, faceCount, version < REVIVAL, current);
         }
-        if (version == VERSION || version == PATTERN_HISTORY) {
+        if (version >= PATTERN_HISTORY) {
             p.unusedPatterns = in.readLong();
             if ((p.unusedPatterns & ~Deal.ALL) != 0 || (p.priorPattern >= 0
                     && p.unusedPatterns != Deal.ALL && (p.unusedPatterns & (1L << p.priorPattern)) != 0))

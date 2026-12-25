@@ -81,13 +81,13 @@ final class BoardScene {
         tray(b);
         tools(b, toolsY);
         if (b.full() || shuffle != null) v.targets.clear();
-        if (b.full() && flying == null) result(b);
+        if (b.full() && flying == null && v.modal != REDEAL) result(b);
     }
 
     private void header(Round b) {
         v.icon("home", "回到牧场，保留本局", 39, 36, "house", () -> v.show(HOME));
         v.icon("settings", "设置和新开一局", WIDTH - 39, 36, "gear", () -> v.popup(SETTINGS));
-        u.outline(Deal.PATTERNS[b.pattern], CX, 28, 31, BROWN, CREAM, 5);
+        u.outline(b.difficulty.label + " · " + Deal.PATTERNS[b.pattern], CX, 28, 27, BROWN, CREAM, 5);
         float y = 65;
         u.box(CX, y + 2, 185, 23, 12, SHADOW);
         u.box(CX, y, 185, 23, 12, CREAM);
@@ -98,7 +98,7 @@ final class BoardScene {
         u.strong(b.cleared() + " / " + b.total(), CX, y, 13.5f, 0xff444828);
         u.image(art.skin(p.buddy), CX - 96, y - 4, 46);
         u.icon("gift", CX + 96, y - 2, 33);
-        v.target("progress", "已消除 " + b.cleared() + " 张，共 " + b.total() + " 张。查看玩法",
+        v.target("progress", "已消除 " + b.cleared() + " 张，共 " + b.total() + " 张。" + b.difficulty.label + "难度，查看玩法",
                 CX, 48, 235, 79, () -> v.popup(HELP));
     }
 
@@ -432,7 +432,7 @@ final class BoardScene {
             u.heading("挑战失败", CX, cy - 76, 32, BROWN);
             u.text(b.revived() ? "复活后牌槽再次装满" : "本局已结束", CX, cy - 34, 16, MUTED);
             u.fit(Deal.PATTERNS[b.pattern] + "　已消除 " + b.cleared() + " / " + b.total(), CX, cy - 2, 17, PINE, 277);
-            v.button("again", "新开一局", CX, cy + 56, 251, 52, v::start);
+            v.button("again", "新开一局", CX, cy + 56, 251, 52, v.menus::openRedeal);
             v.chip("home", "回到牧场", CX, cy + 120, 148, 41, 0, () -> v.show(HOME));
         }
     }

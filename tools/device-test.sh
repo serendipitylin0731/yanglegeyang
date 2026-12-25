@@ -12,7 +12,9 @@ device=(adb -s "$serial")
 "${device[@]}" install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 "${device[@]}" shell pm clear com.cloudmeadow.game.debug
 mkdir -p build/device-checks
-for phase in play claim resume assets manage reopen pasture music layouts; do
+for phase in difficulty play claim resume assets manage reopen pasture music layouts; do
+  # The remaining phases form one continuous playthrough starting from a new profile.
+  if [[ "$phase" == play ]]; then "${device[@]}" shell pm clear com.cloudmeadow.game.debug; fi
   "${device[@]}" shell am force-stop com.cloudmeadow.game.debug
   "${device[@]}" shell am instrument -w -e phase "$phase" \
     com.cloudmeadow.game.debug.test/com.cloudmeadow.game.GameInstrumentation \

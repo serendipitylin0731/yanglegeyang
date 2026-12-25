@@ -241,8 +241,44 @@ public final class GameChecks {
         return copy;
     }
 
+    private static void checkDifficulties() throws IOException {
+        Player p = new Player(5, 128, new Random(1702));
+        check(p.difficulty == Deal.Difficulty.NORMAL, "new games should default to normal");
+        int[] sizes = {135, 180, 270};
+        int[] limits = {2, 4, 6};
+        for (Deal.Difficulty d : Deal.Difficulty.values()) {
+            for (int pattern = 0; pattern < Deal.PATTERNS.length; pattern++) {
+                List<Integer> route = new ArrayList<>();
+                Deal.Piles piles = Deal.Piles.values()[pattern % 3];
+                Round b = Deal.build(927L * pattern, FIRST, pattern, route, piles, d);
+                check(b.total() == sizes[d.ordinal()] && route.size() == b.total(), "difficulty size");
+                geometry(b);
+                TreeMap<Integer,Integer> stock = boardCounts(b);
+                for (int type : FIRST) check(stock.get(type) == b.total() / 15, "missing selected face");
+                for (int id : route) {
+                    check(b.pick(id) && b.slots.size() <= limits[d.ordinal()], "route overflow");
+                }
+                check(b.won(), "unwinnable deal");
+            }
+            p.difficulty = d;
+            check(p.start() && p.pick(pickOpen(p.active(), false)), "difficulty start");
+            p = restore(p, 5);
+            check(p.difficulty == d && p.active().difficulty == d, "difficulty was not saved");
+            Round b = p.active();
+            ShuffleSnapshot before = new ShuffleSnapshot(b);
+            TreeMap<Integer,Integer> stock = boardCounts(b);
+            check(b.use(Round.SHUFFLE) && stock.equals(boardCounts(b)), "shuffle lost tiles");
+            before.verify(b);
+            p.difficulty = d == Deal.Difficulty.HARD ? Deal.Difficulty.EASY : Deal.Difficulty.HARD;
+            p = restore(p, 5);
+            check(p.active().difficulty == d && p.difficulty != d, "preference changed saved round");
+        }
+        System.out.println("All difficulties retain 15 faces, a legal route, shuffle positions and independent save state.");
+    }
+
     private static void checkSidePiles() throws IOException {
         Player player = new Player(5, 128, new Random(113));
+        player.difficulty = Deal.Difficulty.HARD;
         for (int i = 0; i < Deal.PATTERNS.length; i++) {
             check(player.start(Deal.Piles.SIDES), "short-screen deal");
             Round wide = restore(player, 5).active();
@@ -495,6 +531,7 @@ public final class GameChecks {
         int[] sizes = {270, 269, 253, 216, 175, 135, 96, 55, 36, 35, 33, 29, 21, 20, 10, 4, 3, 2};
         for (int n : sizes) {
             Player p = new Player(5, 128, RANDOM);
+            p.difficulty = Deal.Difficulty.HARD;
             for (int i = 0; i < Deal.PATTERNS.length; i++) {
                 Deal.Piles side = Deal.Piles.values()[i % 3];
                 check(p.start(side), "shuffle deal");
@@ -554,11 +591,12 @@ public final class GameChecks {
             int[] groups = ids(all);
             if (all > 3) for (int i = 3; i < all; i++) groups[i] = i % 3;
             p.appearances(groups);
+            p.difficulty = Deal.Difficulty.values()[win % 3];
             p.start();
             Round b = p.active();
-            check(b.total() == 270 && b.pattern != previous && p.canContinue(), "fixed game rules");
+            check(b.total() == p.difficulty.total && b.pattern != previous && p.canContinue(), "difficulty rules");
             List<Integer> path = new ArrayList<>();
-            Deal.build(b.seed, p.pool(), b.pattern, path);
+            Deal.build(b.seed, p.pool(), b.pattern, path, Deal.Piles.ROW, b.difficulty);
             previous = b.pattern;
             boolean checkedUndo = false;
             for (int card : path) {
@@ -645,7 +683,7 @@ public final class GameChecks {
             check(p.start(), "start with unclaimed rewards");
             List<Integer> route = new ArrayList<>();
             Round b = p.active();
-            Deal.build(b.seed, p.pool(), b.pattern, route);
+            Deal.build(b.seed, p.pool(), b.pattern, route, Deal.Piles.ROW, b.difficulty);
             for (int id : route) check(p.pick(id), "finish game with previous rewards");
             check(!p.canContinue() && p.justWon() && p.unclaimed() == i + 1, "won is not resumable");
             for (int j = 0; j < 3; j++) saved[i][j] = p.candidate(j);
@@ -729,6 +767,7 @@ public final class GameChecks {
 
     public static void main(String[] args) throws Exception {
         proveDeals(args.length == 0 ? 3000 : Integer.parseInt(args[0]));
+        checkDifficulties();
         checkSidePiles();
         checkPatternHistory();
         LegacyChecks.run();

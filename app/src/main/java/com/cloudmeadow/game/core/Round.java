@@ -32,6 +32,7 @@ public final class Round {
     }
 
     public final int pattern;
+    public final Deal.Difficulty difficulty;
     public final long seed;
     private final Place[] places;
     final int[] faces;
@@ -61,7 +62,8 @@ public final class Round {
         }
     }
 
-    Round(Place[] places, int pattern, long seed) {
+    Round(Place[] places, int pattern, long seed, Deal.Difficulty difficulty) {
+        this.difficulty = difficulty;
         this.pattern = pattern;
         this.seed = seed;
         this.places = places;
@@ -277,7 +279,7 @@ public final class Round {
         return ids;
     }
 
-    static Round read(DataInput in, int faceCount, boolean legacy) throws IOException {
+    static Round read(DataInput in, int faceCount, boolean legacy, Deal.Difficulty difficulty) throws IOException {
         int pattern = in.readUnsignedByte();
         long seed = in.readLong();
         int tools = in.readUnsignedByte(), state = legacy ? 0 : in.readUnsignedByte();
@@ -295,7 +297,7 @@ public final class Round {
             if (kinds[i] < 0 || kinds[i] >= faceCount) throw new IOException("Missing tile");
             active[i] = in.readBoolean();
         }
-        Round r = new Round(places, pattern, seed);
+        Round r = new Round(places, pattern, seed, difficulty);
         r.tools = tools;
         r.revival = Revival.values()[state];
         System.arraycopy(kinds, 0, r.faces, 0, n);

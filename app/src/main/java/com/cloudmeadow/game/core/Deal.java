@@ -17,6 +17,23 @@ public final class Deal {
 
     public enum Piles { SIDES, ROW, SPLIT }
 
+    // Ordinals are persisted. The hand limit only constrains the constructed
+    // solution, never the seven slots available to the player.
+    public enum Difficulty {
+        EASY("简单", 9, 2), NORMAL("普通", 12, 4), HARD("困难", COPIES, Round.CAPACITY - 1);
+
+        public final String label;
+        public final int copies, total;
+        final int handLimit;
+
+        Difficulty(String label, int copies, int handLimit) {
+            this.label = label;
+            this.copies = copies;
+            this.total = KINDS * copies;
+            this.handLimit = handLimit;
+        }
+    }
+
     private Deal() {}
 
     public static Round create(long seed, int[] tiles, int previousPattern) {
@@ -46,31 +63,53 @@ public final class Deal {
     }
 
     static Round build(long seed, int[] tiles, int pattern, List<Integer> witness, Piles layout) {
+        return build(seed, tiles, pattern, witness, layout, Difficulty.HARD);
+    }
+
+    static Round build(long seed, int[] tiles, int pattern, List<Integer> witness, Piles layout,
+                       Difficulty difficulty) {
         TileSet.validate(tiles);
         Random random = new Random(seed);
-        Round board = new Round(Layouts.build(random, pattern, layout), pattern, seed);
+        Round board = new Round(Layouts.build(random, pattern, layout, difficulty), pattern, seed, difficulty);
         int[] order = removalOrder(board, random);
-        List<Integer> groups = new ArrayList<>(TOTAL / 3);
-        for (int face : tiles)
-            for (int n = 0; n < COPIES / 3; n++) groups.add(face);
-        List<Integer> sequence = weave(groups, Round.CAPACITY - 1, random);
-        for (int i = 0; i < TOTAL; i++) {
+        // Easy uses all 15 chosen faces, five at a time along the route.
+        // This keeps late matches close without changing tiles during play.
+        List<Integer> types = new ArrayList<>(KINDS);
+        for (int type : tiles) types.add(type);
+        if (difficulty == Difficulty.EASY) Collections.shuffle(types, random);
+        int width = difficulty == Difficulty.EASY ? 5 : KINDS;
+        List<Integer> sequence = new ArrayList<>(difficulty.total);
+        for (int from = 0; from < KINDS; from += width) {
+            List<Integer> groups = new ArrayList<>();
+            for (int i = from; i < from + width; i++)
+                for (int n = 0; n < difficulty.copies / 3; n++) groups.add(types.get(i));
+            sequence.addAll(weave(groups, difficulty.handLimit, random));
+        }
+        for (int i = 0; i < difficulty.total; i++) {
             board.faces[order[i]] = sequence.get(i);
             if (witness != null) witness.add(order[i]);
         }
         return board;
     }
 
-    /** Random topological traversal. Newly revealed faces get a chance to continue a run. */
+    /** Traverse in legal pick order. Only hard prioritizes newly revealed tiles. */
     private static int[] removalOrder(Round b, Random rnd) {
         int[] cover = b.blockers.clone();
         ArrayList<Integer> open = new ArrayList<>();
         for (int i = 0; i < b.total(); i++) if (b.exposed(i)) open.add(i);
         int[] order = new int[b.remaining()];
-        int recent = 0;
+        int recent = 0, wave = 0;
         for (int k = 0; k < order.length; k++) {
-            boolean follow = recent > 0 && rnd.nextInt(100) < 70;
-            int chosen = follow ? open.size() - 1 - rnd.nextInt(recent) : rnd.nextInt(open.size());
+            int chosen;
+            if (b.difficulty == Difficulty.HARD) {
+                // Keep the original draw sequence, including its random calls.
+                boolean follow = recent > 0 && rnd.nextInt(100) < 70;
+                chosen = follow ? open.size() - 1 - rnd.nextInt(recent) : rnd.nextInt(open.size());
+            } else {
+                // Finish an exposed set before dealing into the next one.
+                if (wave == 0) wave = open.size();
+                chosen = rnd.nextInt(wave--);
+            }
             int id = open.remove(chosen);
             order[k] = id;
             recent = 0;
@@ -136,7 +175,7 @@ public final class Deal {
             for (int i = 0; i < n % 3; i++) sequence.add(e.getKey());
             for (int i = 0; i < n / 3; i++) groups.add(e.getKey());
         }
-        sequence.addAll(weave(groups, 5, rnd));
+        sequence.addAll(weave(groups, Math.min(5, b.difficulty.handLimit), rnd));
         boolean different = false;
         for (int i = 0; i < order.length; i++) {
             if (b.faces[order[i]] != sequence.get(i)) different = true;

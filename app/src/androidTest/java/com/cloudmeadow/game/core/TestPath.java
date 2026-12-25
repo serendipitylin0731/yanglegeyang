@@ -8,7 +8,7 @@ public final class TestPath {
     private TestPath() {}
     public static List<Integer> route(Round round, int[] types, int previousPattern) {
         List<Integer> ids = new ArrayList<>();
-        Round rebuilt = Deal.build(round.seed, types, round.pattern, ids);
+        Round rebuilt = Deal.build(round.seed, types, round.pattern, ids, Deal.Piles.ROW, round.difficulty);
         if (round.pattern == previousPattern || !java.util.Arrays.equals(round.faces, rebuilt.faces)) throw new AssertionError("Unexpected layout");
         return ids;
     }
